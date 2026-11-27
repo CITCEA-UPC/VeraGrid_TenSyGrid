@@ -1,0 +1,384 @@
+{
+  "case": "Controlled two-bus generator: GENQEC + TGOV1 + EXST1",
+  "physical_machine_states": 6,
+  "governor_states": 2,
+  "exciter_states": 4,
+  "trig_lift_states": 2,
+  "limiter_policy": "Select local operating-point branches in both evaluators; validate their Jacobians against the original limiter model",
+  "derivative_metadata_adapter": false,
+  "solver": "Identical sparse LU algebraic elimination, dense state eigensolve, left/right vectors, participation and damping",
+  "repetitions": 21,
+  "blas_threads": 1,
+  "backends": {
+    "symbolic": {
+      "construction_s": 0.04800835499918321,
+      "states": 14,
+      "variables": 75,
+      "diff_vars": 0,
+      "residual_inf": 2.3309243424307624e-11,
+      "original_limiter_jacobian_max_error": 0.0,
+      "samples": [
+        {
+          "jacobian_s": 5.1916000302298926e-05,
+          "reduction_s": 0.0001722389988572104,
+          "eigen_and_postprocess_s": 0.00020185399989713915,
+          "ssa_s": 0.00042600899905664846
+        },
+        {
+          "jacobian_s": 6.987999950069934e-05,
+          "reduction_s": 0.00019272699864814058,
+          "eigen_and_postprocess_s": 0.0002473780004947912,
+          "ssa_s": 0.0005099849986436311
+        },
+        {
+          "jacobian_s": 4.8318999688490294e-05,
+          "reduction_s": 0.0002129240001522703,
+          "eigen_and_postprocess_s": 0.00033226599953195546,
+          "ssa_s": 0.0005935089993727161
+        },
+        {
+          "jacobian_s": 4.129700027988292e-05,
+          "reduction_s": 0.00013661299999512266,
+          "eigen_and_postprocess_s": 0.0001636039996810723,
+          "ssa_s": 0.0003415139999560779
+        },
+        {
+          "jacobian_s": 3.6126999475527555e-05,
+          "reduction_s": 0.00012538199916889425,
+          "eigen_and_postprocess_s": 0.0001472730000386946,
+          "ssa_s": 0.0003087819986831164
+        },
+        {
+          "jacobian_s": 3.817099968728144e-05,
+          "reduction_s": 0.00011265799912507646,
+          "eigen_and_postprocess_s": 0.00015351399997598492,
+          "ssa_s": 0.0003043429987883428
+        },
+        {
+          "jacobian_s": 3.362200004630722e-05,
+          "reduction_s": 9.207000039168634e-05,
+          "eigen_and_postprocess_s": 0.00014067099982639775,
+          "ssa_s": 0.0002663630002643913
+        },
+        {
+          "jacobian_s": 3.648799975053407e-05,
+          "reduction_s": 0.00010585600102785975,
+          "eigen_and_postprocess_s": 0.00014265400022850372,
+          "ssa_s": 0.00028499800100689754
+        },
+        {
+          "jacobian_s": 3.447299968684092e-05,
+          "reduction_s": 9.70900000538677e-05,
+          "eigen_and_postprocess_s": 0.00015670999891881365,
+          "ssa_s": 0.00028827299865952227
+        },
+        {
+          "jacobian_s": 3.844200000457931e-05,
+          "reduction_s": 0.00010367200047767255,
+          "eigen_and_postprocess_s": 0.0001461810006730957,
+          "ssa_s": 0.00028829500115534756
+        },
+        {
+          "jacobian_s": 3.534600000421051e-05,
+          "reduction_s": 0.00010325100083719008,
+          "eigen_and_postprocess_s": 0.00018787800036079716,
+          "ssa_s": 0.00032647500120219775
+        },
+        {
+          "jacobian_s": 6.421899888664484e-05,
+          "reduction_s": 0.00017504499919596128,
+          "eigen_and_postprocess_s": 0.0002785769993352005,
+          "ssa_s": 0.0005178409974178066
+        },
+        {
+          "jacobian_s": 6.707399916194845e-05,
+          "reduction_s": 0.0001850829994509695,
+          "eigen_and_postprocess_s": 0.00028005899912386667,
+          "ssa_s": 0.0005322159977367846
+        },
+        {
+          "jacobian_s": 7.480900057998952e-05,
+          "reduction_s": 0.0001924070002132794,
+          "eigen_and_postprocess_s": 0.00016671899902576115,
+          "ssa_s": 0.00043393499981903005
+        },
+        {
+          "jacobian_s": 3.924300108337775e-05,
+          "reduction_s": 0.00013109300016367342,
+          "eigen_and_postprocess_s": 0.00018310000086785294,
+          "ssa_s": 0.0003534360021149041
+        },
+        {
+          "jacobian_s": 5.123500159243122e-05,
+          "reduction_s": 0.00014082100096857175,
+          "eigen_and_postprocess_s": 0.000157401998876594,
+          "ssa_s": 0.000349458001437597
+        },
+        {
+          "jacobian_s": 3.4454000342520885e-05,
+          "reduction_s": 0.00011087600069004111,
+          "eigen_and_postprocess_s": 0.00014763299986952916,
+          "ssa_s": 0.00029296300090209115
+        },
+        {
+          "jacobian_s": 3.6467999962042086e-05,
+          "reduction_s": 9.959399903891608e-05,
+          "eigen_and_postprocess_s": 0.00013449899961415213,
+          "ssa_s": 0.0002705609986151103
+        },
+        {
+          "jacobian_s": 3.376200038474053e-05,
+          "reduction_s": 9.477499952481594e-05,
+          "eigen_and_postprocess_s": 0.00014064100105315447,
+          "ssa_s": 0.00026917800096271094
+        },
+        {
+          "jacobian_s": 4.316999911679886e-05,
+          "reduction_s": 0.0001485150005464675,
+          "eigen_and_postprocess_s": 0.00016955400133156218,
+          "ssa_s": 0.00036123900099482853
+        },
+        {
+          "jacobian_s": 4.776899913849775e-05,
+          "reduction_s": 0.0001501380011177389,
+          "eigen_and_postprocess_s": 0.00030130900086078327,
+          "ssa_s": 0.0004992160011170199
+        }
+      ],
+      "medians": {
+        "jacobian_s": 3.924300108337775e-05,
+        "reduction_s": 0.00013109300016367342,
+        "eigen_and_postprocess_s": 0.0001636039996810723,
+        "ssa_s": 0.0003415139999560779
+      }
+    },
+    "multilinear": {
+      "construction_s": 0.050493409999035066,
+      "states": 14,
+      "variables": 75,
+      "diff_vars": 0,
+      "residual_inf": 2.3309243424307624e-11,
+      "original_limiter_jacobian_max_error": 2.220446049250313e-16,
+      "samples": [
+        {
+          "jacobian_s": 0.00025747700055944733,
+          "reduction_s": 0.0001487259996793,
+          "eigen_and_postprocess_s": 0.0002886649999709334,
+          "ssa_s": 0.0006948680002096808
+        },
+        {
+          "jacobian_s": 0.0005238209996605292,
+          "reduction_s": 0.00019066400091105606,
+          "eigen_and_postprocess_s": 0.00027493000015965663,
+          "ssa_s": 0.0009894150007312419
+        },
+        {
+          "jacobian_s": 0.0006255690004763892,
+          "reduction_s": 0.0001871370004664641,
+          "eigen_and_postprocess_s": 0.000282713999695261,
+          "ssa_s": 0.0010954200006381143
+        },
+        {
+          "jacobian_s": 0.000496049999128445,
+          "reduction_s": 0.00017436300004192162,
+          "eigen_and_postprocess_s": 0.0002876030011975672,
+          "ssa_s": 0.0009580160003679339
+        },
+        {
+          "jacobian_s": 0.00031428200054506306,
+          "reduction_s": 0.00010301099973730743,
+          "eigen_and_postprocess_s": 0.00014053099948796444,
+          "ssa_s": 0.0005578239997703349
+        },
+        {
+          "jacobian_s": 0.00028390600164129864,
+          "reduction_s": 0.00013806599963572808,
+          "eigen_and_postprocess_s": 0.0002002909986913437,
+          "ssa_s": 0.0006222629999683704
+        },
+        {
+          "jacobian_s": 0.0003036130001419224,
+          "reduction_s": 0.00012831799904233776,
+          "eigen_and_postprocess_s": 0.00015217300096992403,
+          "ssa_s": 0.0005841040001541842
+        },
+        {
+          "jacobian_s": 0.00031101600143301766,
+          "reduction_s": 0.00010419299906061497,
+          "eigen_and_postprocess_s": 0.00016329299978679046,
+          "ssa_s": 0.0005785020002804231
+        },
+        {
+          "jacobian_s": 0.0002948970013676444,
+          "reduction_s": 9.57569991442142e-05,
+          "eigen_and_postprocess_s": 0.00013521000073524192,
+          "ssa_s": 0.0005258640012471005
+        },
+        {
+          "jacobian_s": 0.0002861699995264644,
+          "reduction_s": 9.537699952488765e-05,
+          "eigen_and_postprocess_s": 0.0001383260005241027,
+          "ssa_s": 0.0005198729995754547
+        },
+        {
+          "jacobian_s": 0.0004765530011354713,
+          "reduction_s": 0.00018533300135459285,
+          "eigen_and_postprocess_s": 0.00021741300042776857,
+          "ssa_s": 0.0008792990029178327
+        },
+        {
+          "jacobian_s": 0.0004438229989318643,
+          "reduction_s": 0.00016272199900413398,
+          "eigen_and_postprocess_s": 0.00026734500170277897,
+          "ssa_s": 0.0008738899996387772
+        },
+        {
+          "jacobian_s": 0.0005306539987941505,
+          "reduction_s": 0.00018413200086797588,
+          "eigen_and_postprocess_s": 0.0002996259991050465,
+          "ssa_s": 0.001014411998767173
+        },
+        {
+          "jacobian_s": 0.0005805760010844097,
+          "reduction_s": 0.0002202180003223475,
+          "eigen_and_postprocess_s": 0.00043059800009359606,
+          "ssa_s": 0.0012313920015003532
+        },
+        {
+          "jacobian_s": 0.00034345599851803854,
+          "reduction_s": 0.00012930999946547672,
+          "eigen_and_postprocess_s": 0.0001570210006320849,
+          "ssa_s": 0.0006297869986156002
+        },
+        {
+          "jacobian_s": 0.00031832999957259744,
+          "reduction_s": 0.00011760800043703057,
+          "eigen_and_postprocess_s": 0.0002088170003844425,
+          "ssa_s": 0.0006447550003940705
+        },
+        {
+          "jacobian_s": 0.00030751899976166897,
+          "reduction_s": 0.00010293000013916753,
+          "eigen_and_postprocess_s": 0.00014125099914963357,
+          "ssa_s": 0.0005516999990504701
+        },
+        {
+          "jacobian_s": 0.0002947670000139624,
+          "reduction_s": 0.00010208899948338512,
+          "eigen_and_postprocess_s": 0.00015422599972225726,
+          "ssa_s": 0.0005510819992196048
+        },
+        {
+          "jacobian_s": 0.00034204399889858905,
+          "reduction_s": 0.00021887599905312527,
+          "eigen_and_postprocess_s": 0.00020522100021480583,
+          "ssa_s": 0.0007661409981665201
+        },
+        {
+          "jacobian_s": 0.00036035799894307274,
+          "reduction_s": 0.00014096099948801566,
+          "eigen_and_postprocess_s": 0.0002044690008915495,
+          "ssa_s": 0.0007057879993226379
+        },
+        {
+          "jacobian_s": 0.0004769040006067371,
+          "reduction_s": 0.0001410409986419836,
+          "eigen_and_postprocess_s": 0.00018823900063580368,
+          "ssa_s": 0.0008061839998845244
+        }
+      ],
+      "medians": {
+        "jacobian_s": 0.00034204399889858905,
+        "reduction_s": 0.00014096099948801566,
+        "eigen_and_postprocess_s": 0.0002044690008915495,
+        "ssa_s": 0.0006948680002096808
+      }
+    }
+  },
+  "checks": [
+    {
+      "reduced_matrix_max_error": 1.4210854715202004e-14,
+      "mode_max_abs_error": 5.111906818817357e-10
+    },
+    {
+      "reduced_matrix_max_error": 3.2959746043559335e-16,
+      "mode_max_abs_error": 6.740800259667266e-14
+    },
+    {
+      "reduced_matrix_max_error": 4.440892098500626e-16,
+      "mode_max_abs_error": 4.263256414560601e-14
+    },
+    {
+      "reduced_matrix_max_error": 1.7763568394002505e-15,
+      "mode_max_abs_error": 3.1776437161565096e-14
+    },
+    {
+      "reduced_matrix_max_error": 7.105427357601002e-15,
+      "mode_max_abs_error": 6.99803436660041e-14
+    },
+    {
+      "reduced_matrix_max_error": 1.4210854715202004e-14,
+      "mode_max_abs_error": 1.214175959108492e-13
+    },
+    {
+      "reduced_matrix_max_error": 1.1102230246251565e-16,
+      "mode_max_abs_error": 8.101433657963767e-14
+    },
+    {
+      "reduced_matrix_max_error": 5.684341886080802e-14,
+      "mode_max_abs_error": 2.929642751054232e-14
+    },
+    {
+      "reduced_matrix_max_error": 1.4210854715202004e-14,
+      "mode_max_abs_error": 4.1431405114489194e-14
+    },
+    {
+      "reduced_matrix_max_error": 7.105427357601002e-15,
+      "mode_max_abs_error": 1.5888218580782548e-14
+    },
+    {
+      "reduced_matrix_max_error": 5.684341886080802e-14,
+      "mode_max_abs_error": 5.0242958677880804e-14
+    },
+    {
+      "reduced_matrix_max_error": 1.4210854715202004e-14,
+      "mode_max_abs_error": 4.4938668397781776e-14
+    },
+    {
+      "reduced_matrix_max_error": 7.105427357601002e-15,
+      "mode_max_abs_error": 8.101433657963767e-14
+    },
+    {
+      "reduced_matrix_max_error": 1.7763568394002505e-14,
+      "mode_max_abs_error": 6.394884621840902e-14
+    },
+    {
+      "reduced_matrix_max_error": 1.4210854715202004e-14,
+      "mode_max_abs_error": 1.5338509587737478e-13
+    },
+    {
+      "reduced_matrix_max_error": 1.4210854715202004e-14,
+      "mode_max_abs_error": 3.8263897345803626e-14
+    },
+    {
+      "reduced_matrix_max_error": 1.0658141036401503e-14,
+      "mode_max_abs_error": 1.1368683772161603e-13
+    },
+    {
+      "reduced_matrix_max_error": 2.220446049250313e-16,
+      "mode_max_abs_error": 8.788928253162695e-14
+    },
+    {
+      "reduced_matrix_max_error": 5.329070518200751e-15,
+      "mode_max_abs_error": 7.815970093361102e-14
+    },
+    {
+      "reduced_matrix_max_error": 7.105427357601002e-15,
+      "mode_max_abs_error": 1.3406493525361332e-13
+    },
+    {
+      "reduced_matrix_max_error": 1.4210854715202004e-14,
+      "mode_max_abs_error": 1.5631940186722204e-13
+    }
+  ]
+}

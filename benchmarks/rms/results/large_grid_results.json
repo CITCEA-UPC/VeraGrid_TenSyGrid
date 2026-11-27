@@ -1,0 +1,233 @@
+{
+  "python": "3.12.3",
+  "numpy": "2.3.0",
+  "scipy": "1.17.0",
+  "engine_source": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/api.py",
+  "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+  "commit": "dfcc9494ba87368bce38eea2c332a4fba9e6cbc4",
+  "scope": "E/A matrix construction; excludes power flow, problem construction and eigensolver",
+  "cases": [
+    {
+      "case": "IEEE39",
+      "grid_file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/Grids_and_profiles/grids/IEEE39.gridcal",
+      "grid_sha256": "5ee1b56bb93b7d8ea7929126b2c7e1b475d59c64e6b5fb5c692b939c7dca6bf9",
+      "buses": 39,
+      "generators": 10,
+      "variables": 736,
+      "states": 0,
+      "derivative_variables": 80,
+      "model": "Sixth-order genqec phasor generators; fixed PF-seeded torque/field; implicit form",
+      "same_equations": true,
+      "same_initial_point": true,
+      "power_flow_converged": true,
+      "operating_points_checked": 3,
+      "repetitions": 7,
+      "timings": {
+        "phasor": {
+          "construction_s": 0.7841225600004691,
+          "first_E_A_s": 0.5804305319998093,
+          "warm_E_A": {
+            "median_s": 0.5568135510002321,
+            "min_s": 0.41868482200152357,
+            "samples_s": [
+              0.41868482200152357,
+              0.5831447210002807,
+              0.5568135510002321,
+              0.6870027919994754,
+              0.5421466219995636,
+              0.4519339550006407,
+              0.5618800859992916
+            ]
+          }
+        },
+        "multilinear": {
+          "construction_s": 0.7012425980010448,
+          "first_E_A_s": 0.15639127699978417,
+          "warm_E_A": {
+            "median_s": 0.13347521600007894,
+            "min_s": 0.13180517599903396,
+            "samples_s": [
+              0.1332812879991252,
+              0.13180517599903396,
+              0.13347521600007894,
+              0.1380972330007353,
+              0.13411208300021826,
+              0.1333000560007349,
+              0.14919877600004838
+            ]
+          },
+          "warm_separate_E_A": {
+            "median_s": 0.28657027400004154,
+            "min_s": 0.26946756600045774,
+            "samples_s": [
+              0.29191726699900755,
+              0.28657027400004154,
+              0.2760368950002885,
+              0.3130409879995568,
+              0.4507022119996691,
+              0.26946756600045774,
+              0.27249330899940105
+            ]
+          }
+        }
+      },
+      "checks": [
+        {
+          "sample": 0,
+          "E": {
+            "max_abs_error": 0.0,
+            "relative_frobenius_error": 0.0,
+            "agrees": true
+          },
+          "A": {
+            "max_abs_error": 1.7763568394002505e-15,
+            "relative_frobenius_error": 4.6849841971432946e-18,
+            "agrees": true
+          },
+          "residual_max_abs_error": 8.881784197001252e-15
+        },
+        {
+          "sample": 1,
+          "E": {
+            "max_abs_error": 0.0,
+            "relative_frobenius_error": 0.0,
+            "agrees": true
+          },
+          "A": {
+            "max_abs_error": 1.7763568394002505e-15,
+            "relative_frobenius_error": 4.742557401967295e-18,
+            "agrees": true
+          },
+          "residual_max_abs_error": 1.7763568394002505e-14
+        },
+        {
+          "sample": 2,
+          "E": {
+            "max_abs_error": 0.0,
+            "relative_frobenius_error": 0.0,
+            "agrees": true
+          },
+          "A": {
+            "max_abs_error": 1.7763568394002505e-15,
+            "relative_frobenius_error": 4.603422951242317e-18,
+            "agrees": true
+          },
+          "residual_max_abs_error": 1.0658141036401503e-14
+        }
+      ],
+      "speedup_phasor_over_shared": 4.171662483017842,
+      "speedup_separate_over_shared": 2.146992397449067
+    },
+    {
+      "case": "IEEE118",
+      "grid_file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/tests/data/grids/RAW/IEEE 118 Bus.raw",
+      "grid_sha256": "396e5eb09723a010d3794dc974352cc7739c010422e92d6ae992ab5b7d7d97c8",
+      "buses": 118,
+      "generators": 54,
+      "variables": 3510,
+      "states": 0,
+      "derivative_variables": 432,
+      "model": "Sixth-order genqec phasor generators; fixed PF-seeded torque/field; implicit form",
+      "same_equations": true,
+      "same_initial_point": true,
+      "power_flow_converged": true,
+      "operating_points_checked": 3,
+      "repetitions": 7,
+      "timings": {
+        "phasor": {
+          "construction_s": 3.0888758540004346,
+          "first_E_A_s": 9.467061508999905,
+          "warm_E_A": {
+            "median_s": 8.903517459000795,
+            "min_s": 8.846637881000788,
+            "samples_s": [
+              9.575630958001057,
+              8.862596984999982,
+              8.846637881000788,
+              8.903517459000795,
+              8.877240866000648,
+              12.22919365999951,
+              9.793767273000412
+            ]
+          }
+        },
+        "multilinear": {
+          "construction_s": 2.7623700509993796,
+          "first_E_A_s": 0.6221196160004183,
+          "warm_E_A": {
+            "median_s": 0.6205730350011436,
+            "min_s": 0.5911459569997533,
+            "samples_s": [
+              0.6172019860005094,
+              0.6205730350011436,
+              0.6016720229999919,
+              0.5911459569997533,
+              0.7040155739996408,
+              0.8325397659991722,
+              0.6395622849995561
+            ]
+          },
+          "warm_separate_E_A": {
+            "median_s": 1.280750205000004,
+            "min_s": 1.2313511009997455,
+            "samples_s": [
+              1.2643888279999373,
+              1.2313511009997455,
+              1.4448362999992241,
+              1.238685821999752,
+              1.280750205000004,
+              1.3601755109993974,
+              1.3405055399998673
+            ]
+          }
+        }
+      },
+      "checks": [
+        {
+          "sample": 0,
+          "E": {
+            "max_abs_error": 0.0,
+            "relative_frobenius_error": 0.0,
+            "agrees": true
+          },
+          "A": {
+            "max_abs_error": 1.1102230246251565e-15,
+            "relative_frobenius_error": 8.639858269737364e-18,
+            "agrees": true
+          },
+          "residual_max_abs_error": 9.769962616701378e-15
+        },
+        {
+          "sample": 1,
+          "E": {
+            "max_abs_error": 0.0,
+            "relative_frobenius_error": 0.0,
+            "agrees": true
+          },
+          "A": {
+            "max_abs_error": 1.1102230246251565e-15,
+            "relative_frobenius_error": 8.673409207645672e-18,
+            "agrees": true
+          },
+          "residual_max_abs_error": 6.217248937900877e-15
+        },
+        {
+          "sample": 2,
+          "E": {
+            "max_abs_error": 0.0,
+            "relative_frobenius_error": 0.0,
+            "agrees": true
+          },
+          "A": {
+            "max_abs_error": 1.7763568394002505e-15,
+            "relative_frobenius_error": 8.689701047587238e-18,
+            "agrees": true
+          },
+          "residual_max_abs_error": 3.552713678800501e-15
+        }
+      ],
+      "speedup_phasor_over_shared": 14.347251583344075,
+      "speedup_separate_over_shared": 2.0638186527032127
+    }
+  ]
+}

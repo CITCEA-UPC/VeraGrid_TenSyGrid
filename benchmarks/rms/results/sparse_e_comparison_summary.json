@@ -1,0 +1,33 @@
+{
+  "native_engine": "/home/pablo/Desktop/eroots/VeraGrid/src/VeraGridEngine/api.py",
+  "multilinear_engine": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/api.py",
+  "finite_modes": 26,
+  "eigenvalue_max_abs_error": 1.1548223739403469e-07,
+  "shared_point_max_abs_error": 4.884981308350689e-15,
+  "upstream_medians": {
+    "load_s": 0.048556744999586954,
+    "model_setup_s": 0.0001121260011132108,
+    "power_flow_s": 0.009513404000244918,
+    "coordinate_adapter_and_copy_s": 0.032361641999159474,
+    "problem_initialization_and_compilation_s": 0.0795011339996563,
+    "matrix_assembly_s": 0.12114001900044968,
+    "eigensolve_and_postprocess_s": 0.023802087000149186,
+    "ssa_s": 0.14492970500032243,
+    "pipeline_s": 0.320064187000753
+  },
+  "multilinear_medians": {
+    "load_s": 0.0278608289991098,
+    "model_setup_s": 0.00015379200158349704,
+    "power_flow_s": 0.005624274999718182,
+    "coordinate_adapter_and_copy_s": 0.02334388700001,
+    "problem_initialization_and_compilation_s": 0.10149704600007681,
+    "matrix_assembly_s": 0.028138276999015943,
+    "eigensolve_and_postprocess_s": 0.014017638999575865,
+    "ssa_s": 0.04215591599859181,
+    "pipeline_s": 0.20085110899708525
+  },
+  "matrix_speedup": 4.305168330125054,
+  "ssa_speedup": 3.4379446292938747,
+  "total_speedup": 1.5935395557382648,
+  "note": "Full checkout comparison; sparse-E-only isolation is in sparse_e_pipeline_results.json and evaluator profile in sparse_e_profile_results.json"
+}

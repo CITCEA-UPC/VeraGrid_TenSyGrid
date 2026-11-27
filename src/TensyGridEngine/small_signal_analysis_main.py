@@ -284,7 +284,7 @@ def run_small_signal_analysis(grid) -> dict:
         max_iter=20,
         problem_type=vge.RmsProblemTypes.Multilinear,
     )
-    problem = vge.RmsProblemMultilinear(grid=grid, options=rms_options, pf_results=pf_results)
+    problem = vge.RmsProblemMultilinear(grid=grid, options=rms_options, pf_results=pf_results, ssa_only=True)
 
     ss_options = vge.RmsSmallSignalStabilityOptions(ss_assessment_time=0, verbose=0)
     ss_options.k = problem.get_states_number() + problem.get_diff_var_number()

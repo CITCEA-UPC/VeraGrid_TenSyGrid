@@ -113,6 +113,22 @@ class RmsInitializationProblem(Protocol):
         """
         ...
 
+    def supports_derivative_jacobian_partials(self) -> bool:
+        """Return whether independent dx partials are available.
+
+        :return: True for backends exposing raw equation Jacobians.
+        """
+        ...
+
+    def evaluate_equation_jacobian(self, x: Vec, dx: Vec) -> sp.csc_matrix:
+        """Differentiate the raw equations while holding derivative inputs fixed.
+
+        :param x: Ordered state and algebraic inputs.
+        :param dx: Fixed derivative inputs.
+        :return: Equation derivatives with respect to x only.
+        """
+        ...
+
     def get_j22(self, x: Vec, dx: Vec, h: float, /) -> sp.csc_matrix:
         """Evaluate the compiled algebraic Jacobian for the native projection.
 
@@ -251,11 +267,13 @@ def project_initial_algebraic_state(
     iteration: int = 0
 
     while residual_inf > tolerance and iteration < max_iter:
-        jacobian: sp.csc_matrix = problem.get_j22(
-            projected_values,
-            differential_values,
-            1.0,
-        ).tocsc()
+        if problem.supports_derivative_jacobian_partials():
+            # Projection holds dx fixed: it must not inherit any time-step chain.
+            raw_jacobian: sp.csc_matrix = problem.evaluate_equation_jacobian(
+                projected_values, differential_values)
+            jacobian: sp.csc_matrix = raw_jacobian[algebraic_offset:, algebraic_offset:].tocsc()
+        else:
+            jacobian = problem.get_j22(projected_values, differential_values, 1.0).tocsc()
         reference_indices: tuple[int, int] | None = (
             problem.get_small_signal_reference_indices()
         )

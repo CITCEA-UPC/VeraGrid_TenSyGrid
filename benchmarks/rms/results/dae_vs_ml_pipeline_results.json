@@ -1,0 +1,201 @@
+{
+  "blas_threads": 1,
+  "cache_policy": "Existing JIT/library caches, imports excluded; three fresh problem instances per backend and case",
+  "native_solver": "Production dense SSA: algebraic elimination, state eigensolve, left/right eigenvectors and participation",
+  "multilinear_solver": "Existing benchmark sparse algebraic elimination plus reduced generalized eigensolve and full right eigenvectors; no left eigenvectors or participation",
+  "warning": "Different model coordinates and auxiliary states; native 6 physical machine states, multilinear includes 2 additional trig states per machine",
+  "cases": [
+    {
+      "case": "IEEE39",
+      "backends": {
+        "dae": {
+          "variables": 574,
+          "states": 60,
+          "derivative_inputs": 0,
+          "finite_modes": 60,
+          "initial_residual_inf": 1.361977197689157e-10,
+          "medians": {
+            "load_s": 1.3369698570004402,
+            "model_setup_s": 0.03785914099898946,
+            "power_flow_s": 0.00939185099923634,
+            "construction_s": 0.9782513249992917,
+            "ssa_s": 0.005884567999601131,
+            "pipeline_s": 2.6144485919976432
+          },
+          "samples": [
+            {
+              "load_s": 1.3369698570004402,
+              "model_setup_s": 0.03507993299899681,
+              "power_flow_s": 1.3423193329999776,
+              "construction_s": 1.0078953520005598,
+              "ssa_s": 0.040328679000595,
+              "pipeline_s": 3.7625931540005695
+            },
+            {
+              "load_s": 1.2874111240016646,
+              "model_setup_s": 0.03785914099898946,
+              "power_flow_s": 0.00939185099923634,
+              "construction_s": 0.9782513249992917,
+              "ssa_s": 0.005884567999601131,
+              "pipeline_s": 2.318798008998783
+            },
+            {
+              "load_s": 1.4628353970001626,
+              "model_setup_s": 0.19516318999922078,
+              "power_flow_s": 0.008750267999857897,
+              "construction_s": 0.9419903269990755,
+              "ssa_s": 0.0057094099993264535,
+              "pipeline_s": 2.6144485919976432
+            }
+          ]
+        },
+        "multilinear": {
+          "variables": 736,
+          "states": 0,
+          "derivative_inputs": 80,
+          "finite_modes": 80,
+          "initial_residual_inf": 1.5196999214595053e-10,
+          "medians": {
+            "load_s": 1.2851935409998987,
+            "model_setup_s": 0.032599062000372214,
+            "power_flow_s": 0.007441575999109773,
+            "construction_s": 0.6435599640008149,
+            "matrix_s": 0.13145053299922438,
+            "ssa_s": 0.1379492209998716,
+            "pipeline_s": 2.1033464510001068
+          },
+          "samples": [
+            {
+              "load_s": 1.3992370420000952,
+              "model_setup_s": 0.03792849999990722,
+              "power_flow_s": 0.010667121001461055,
+              "construction_s": 0.7312481320004736,
+              "matrix_s": 0.15367881299971486,
+              "ssa_s": 0.16075022500081104,
+              "pipeline_s": 2.339831020002748
+            },
+            {
+              "load_s": 1.2851935409998987,
+              "model_setup_s": 0.032224099999439204,
+              "power_flow_s": 0.007246630999361514,
+              "construction_s": 0.6435599640008149,
+              "matrix_s": 0.12817778099997668,
+              "ssa_s": 0.1351222150005924,
+              "pipeline_s": 2.1033464510001068
+            },
+            {
+              "load_s": 1.1506954329997825,
+              "model_setup_s": 0.032599062000372214,
+              "power_flow_s": 0.007441575999109773,
+              "construction_s": 0.6274738800002524,
+              "matrix_s": 0.13145053299922438,
+              "ssa_s": 0.1379492209998716,
+              "pipeline_s": 1.9561591719993885
+            }
+          ]
+        }
+      },
+      "nonzero_mode_comparison": {
+        "native_count": 59,
+        "multilinear_count": 59,
+        "max_matched_abs_error": 30.257436440298093
+      }
+    },
+    {
+      "case": "IEEE118",
+      "backends": {
+        "dae": {
+          "variables": 2664,
+          "states": 324,
+          "derivative_inputs": 0,
+          "finite_modes": 324,
+          "initial_residual_inf": 8.970491016668802e-12,
+          "medians": {
+            "load_s": 0.07176662100027897,
+            "model_setup_s": 0.3667341030013631,
+            "power_flow_s": 0.012811107999368687,
+            "construction_s": 4.215728950999619,
+            "ssa_s": 0.0745668689996819,
+            "pipeline_s": 4.737318224000774
+          },
+          "samples": [
+            {
+              "load_s": 0.19129441299992322,
+              "model_setup_s": 0.3667341030013631,
+              "power_flow_s": 0.014394075000382145,
+              "construction_s": 4.292968010999175,
+              "ssa_s": 0.0745668689996819,
+              "pipeline_s": 4.939957471000525
+            },
+            {
+              "load_s": 0.07176662100027897,
+              "model_setup_s": 0.17729443200005335,
+              "power_flow_s": 0.011226609000004828,
+              "construction_s": 4.075731959999757,
+              "ssa_s": 0.08131495399902633,
+              "pipeline_s": 4.417334575999121
+            },
+            {
+              "load_s": 0.06441835000077845,
+              "model_setup_s": 0.37612719900062075,
+              "power_flow_s": 0.012811107999368687,
+              "construction_s": 4.215728950999619,
+              "ssa_s": 0.06823261600038677,
+              "pipeline_s": 4.737318224000774
+            }
+          ]
+        },
+        "multilinear": {
+          "variables": 3510,
+          "states": 0,
+          "derivative_inputs": 432,
+          "finite_modes": 432,
+          "initial_residual_inf": 4.083400284571326e-13,
+          "medians": {
+            "load_s": 0.05772689600053127,
+            "model_setup_s": 0.3237247750003007,
+            "power_flow_s": 0.01181994000035047,
+            "construction_s": 2.9473218960010854,
+            "matrix_s": 0.6287354289997893,
+            "ssa_s": 1.023714470999039,
+            "pipeline_s": 4.415497330002836
+          },
+          "samples": [
+            {
+              "load_s": 0.05604566800138855,
+              "model_setup_s": 0.35484348600039084,
+              "power_flow_s": 0.01181994000035047,
+              "construction_s": 2.9473218960010854,
+              "matrix_s": 0.6648458979998395,
+              "ssa_s": 1.0454663399996207,
+              "pipeline_s": 4.415497330002836
+            },
+            {
+              "load_s": 0.22405124000033538,
+              "model_setup_s": 0.16803765399890835,
+              "power_flow_s": 0.013955521999378107,
+              "construction_s": 3.1813822809999692,
+              "matrix_s": 0.6098115309996501,
+              "ssa_s": 0.955029693999677,
+              "pipeline_s": 4.542456390998268
+            },
+            {
+              "load_s": 0.05772689600053127,
+              "model_setup_s": 0.3237247750003007,
+              "power_flow_s": 0.01165280600071128,
+              "construction_s": 2.9024516160006897,
+              "matrix_s": 0.6287354289997893,
+              "ssa_s": 1.023714470999039,
+              "pipeline_s": 4.319270564001272
+            }
+          ]
+        }
+      },
+      "nonzero_mode_comparison": {
+        "native_count": 323,
+        "multilinear_count": 323,
+        "max_matched_abs_error": 11.040362551604517
+      }
+    }
+  ]
+}

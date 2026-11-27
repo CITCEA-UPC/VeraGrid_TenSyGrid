@@ -119,6 +119,209 @@ def _multilinear_jacobian_csc_numba(data: np.ndarray, indices: np.ndarray,
     return result_data[:count], result_indices[:count], result_indptr
 
 
+@njit(cache=True)
+def _multilinear_monomials_csc_numba(data: np.ndarray, indices: np.ndarray,
+                                      indptr: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """Evaluate every affine-factor product stored in S.
+
+    :param data: Stored factor coefficients.
+    :param indices: Input index of each factor.
+    :param indptr: Monomial column boundaries.
+    :param values: Ordered independent basis values.
+    :return: Exact monomial products, including constant columns.
+    """
+    monomials: np.ndarray = np.ones(indptr.size - 1, dtype=np.float64)
+    column: int
+    position: int
+    coefficient: float
+    for column in range(monomials.size):
+        for position in range(indptr[column], indptr[column + 1]):
+            coefficient = data[position]
+            monomials[column] *= coefficient * values[indices[position]] + (1.0 - abs(coefficient))
+    return monomials
+
+
+
+@njit(cache=True)
+def _update_multilinear_jacobian(data, indices, indptr, values,
+                                  factors, targets, weights, derivatives, output):
+    """Evaluate factor derivatives and scatter into a precomputed CSC pattern."""
+    output[:] = 0.0
+    for column in range(len(indptr) - 1):
+        start, end = indptr[column], indptr[column + 1]
+        product = 1.0
+        zero_hits = 0
+        zero_position = -1
+        for position in range(start, end):
+            coefficient = data[position]
+            factor = coefficient * values[indices[position]] + (1.0 - abs(coefficient))
+            product *= factor
+            if abs(factor) <= 1e-12:
+                zero_hits += 1
+                zero_position = position
+        for position in range(start, end):
+            coefficient = data[position]
+            factor = coefficient * values[indices[position]] + (1.0 - abs(coefficient))
+            derivative = 0.0
+            if abs(factor) > 1e-12:
+                derivative = coefficient * product / factor
+            elif zero_hits == 1 and position == zero_position:
+                other_product = 1.0
+                for other in range(start, end):
+                    if other != position:
+                        other_product *= (data[other] * values[indices[other]]
+                                          + (1.0 - abs(data[other])))
+                derivative = coefficient * other_product
+            derivatives[position] = derivative
+    for contribution in range(len(targets)):
+        output[targets[contribution]] += weights[contribution] * derivatives[factors[contribution]]
+
+
+class MultilinearJacobianPlan:
+    """Compile S/Phi connectivity once, keeping structural zeros at runtime."""
+    __slots__ = ('jacobian', 'factors', 'targets', 'weights', 'derivatives')
+
+    def __init__(self, S: sparse.csc_matrix, Phi: sparse.csr_matrix) -> None:
+        coefficients = Phi.tocsc()
+        # Positive structural operands retain entries even when coefficients cancel.
+        left = coefficients.copy()
+        left.data[:] = 1.0
+        right = S.copy()
+        right.data[:] = 1.0
+        self.jacobian = (left @ right.T).tocsc()
+        self.jacobian.sort_indices()
+        offsets = {(int(self.jacobian.indices[k]), column): k
+                   for column in range(self.jacobian.shape[1])
+                   for k in range(self.jacobian.indptr[column], self.jacobian.indptr[column + 1])}
+        factors, targets, weights = [], [], []
+        for monomial in range(S.shape[1]):
+            for factor in range(S.indptr[monomial], S.indptr[monomial + 1]):
+                for entry in range(coefficients.indptr[monomial], coefficients.indptr[monomial + 1]):
+                    factors.append(factor)
+                    targets.append(offsets[(int(coefficients.indices[entry]), int(S.indices[factor]))])
+                    weights.append(coefficients.data[entry])
+        self.factors = np.asarray(factors, dtype=np.intp)
+        self.targets = np.asarray(targets, dtype=np.intp)
+        self.weights = np.asarray(weights, dtype=float)
+        self.derivatives = np.empty(S.nnz, dtype=float)
+
+    def update(self, S: sparse.csc_matrix, basis: np.ndarray) -> sparse.csc_matrix:
+        """Update numeric values without allocating sparse intermediate matrices."""
+        _update_multilinear_jacobian(S.data, S.indices, S.indptr, basis,
+                                     self.factors, self.targets, self.weights,
+                                     self.derivatives, self.jacobian.data)
+        return self.jacobian
+
+
+
+@njit(cache=True)
+def _update_multilinear_descriptor(data, a_positions, a_values,
+                                    e_positions, e_targets, e_values, diagonal):
+    """Gather A and project derivative columns into reusable E storage."""
+    for i in range(len(a_positions)):
+        a_values[i] = data[a_positions[i]]
+    e_values[:] = 0.0
+    for i in range(len(e_positions)):
+        e_values[e_targets[i]] += data[e_positions[i]]
+    for i in range(len(diagonal)):
+        e_values[diagonal[i]] -= 1.0
+
+
+class MultilinearDescriptorPlan:
+    """Cache the static-column selection and derivative-to-base projection."""
+    __slots__ = ('E', 'A', 'a_positions', 'e_positions', 'e_targets', 'diagonal')
+
+    def __init__(self, jacobian: sparse.csc_matrix, static_columns: list[int],
+                 derivative_columns: list[tuple[int, int]], n_states: int) -> None:
+        """Prepare layouts once, including structurally zero derivative entries."""
+        dimension = max(jacobian.shape[0], len(static_columns))
+        positions = sparse.csc_matrix(
+            (np.arange(jacobian.nnz, dtype=np.intp), jacobian.indices, jacobian.indptr),
+            shape=jacobian.shape)
+        selected = positions[:, static_columns].tocoo()
+        self.A = sparse.csc_matrix((np.ones(selected.nnz), (selected.row, selected.col)),
+                                   shape=(dimension, dimension))
+        # COO column-major traversal preserves each selected CSC data position.
+        self.a_positions = selected.data.copy()
+        rows, columns, source = [], [], []
+        for source_column, destination in derivative_columns:
+            for entry in range(jacobian.indptr[source_column], jacobian.indptr[source_column + 1]):
+                rows.append(int(jacobian.indices[entry]))
+                columns.append(destination)
+                source.append(entry)
+        count = len(source)
+        rows.extend(range(n_states))
+        columns.extend(range(n_states))
+        self.E = sparse.csc_matrix((np.ones(len(rows)), (rows, columns)),
+                                   shape=(dimension, dimension))
+        lookup = {(int(self.E.indices[k]), column): k
+                  for column in range(dimension)
+                  for k in range(self.E.indptr[column], self.E.indptr[column + 1])}
+        self.e_positions = np.asarray(source, dtype=np.intp)
+        self.e_targets = np.asarray([lookup[(rows[i], columns[i])] for i in range(count)], dtype=np.intp)
+        self.diagonal = np.asarray([lookup[(i, i)] for i in range(n_states)], dtype=np.intp)
+
+    def update(self, jacobian: sparse.csc_matrix) -> None:
+        """Fill both matrices without rebuilding projections or sparse products."""
+        _update_multilinear_descriptor(jacobian.data, self.a_positions, self.A.data,
+                                        self.e_positions, self.e_targets, self.E.data,
+                                        self.diagonal)
+
+
+class MultilinearJacobianBlocks:
+    """Reuse CSC block patterns and one packed numerical data buffer.
+
+    Each stored block borrows a slice of ``_values``. The source positions
+    map full-Jacobian data to those slices without allocating sparse matrices
+    during numerical updates. A changed source pattern requires a new instance.
+    """
+    __slots__ = ("blocks", "_positions", "_values")
+
+    def __init__(self, jacobian: sparse.csc_matrix, n_states: int, n_variables: int) -> None:
+        """Prepare block layouts from one actual Jacobian sparsity pattern.
+
+        :param jacobian: Full equation Jacobian, including derivative inputs.
+        :param n_states: Number of explicit state equations and variables.
+        :param n_variables: Number of state and algebraic variables.
+        """
+        # Slice integer source positions once; subsequent calls only gather data.
+        positions: sparse.csc_matrix = sparse.csc_matrix(
+            (np.arange(jacobian.nnz, dtype=np.intp), jacobian.indices, jacobian.indptr),
+            shape=jacobian.shape, copy=False)
+        maps: tuple = (positions[:n_states, :n_states],
+                       positions[:n_states, n_states:n_variables],
+                       positions[:n_states, n_variables:],
+                       positions[n_states:, :n_states],
+                       positions[n_states:, n_states:n_variables],
+                       positions[n_states:, n_variables:])
+        self._positions: np.ndarray = np.concatenate([block.data for block in maps])
+        self._values: np.ndarray = np.empty(self._positions.size, dtype=float)
+        blocks: list[sparse.csc_matrix] = list()
+        offset: int = 0
+        block: sparse.csc_matrix
+        end: int
+        for block in maps:
+            end = offset + block.nnz
+            cached_block = sparse.csc_matrix(
+                (self._values[offset:end], block.indices, block.indptr),
+                shape=block.shape, copy=False)
+            # Some supported SciPy constructors copy even with copy=False.
+            cached_block.data = self._values[offset:end]
+            blocks.append(cached_block)
+            offset = end
+        self.blocks: tuple[sparse.csc_matrix, ...] = tuple(blocks)
+
+    def update(self, jacobian: sparse.csc_matrix) -> None:
+        """Fill borrowed block values without sparse-object allocation.
+
+        :param jacobian: Jacobian with the already validated source pattern.
+        :return: None.
+        """
+        # The compiled plan fixes the source pattern. Clip mode avoids NumPy's
+        # temporary output buffer for the bounds-checked default gather mode.
+        np.take(jacobian.data, self._positions, out=self._values, mode="clip")
+
+
 @dataclass(slots=True)
 class SparseCoefficientTensor:
     """
@@ -750,9 +953,9 @@ class RmsProblemMultilinear(RmsProblemPhasor):
     """
     Phasor RMS problem with multilinear-oriented utilities.
 
-    This class keeps the regular symbolic compilation from ``RmsProblemPhasor``
-    and adds lightweight operating-point extraction and small-signal helpers
-    inspired by ``PolynomialMatrixBuilder`` but without SciPy dependencies.
+    Model assembly and initialization are inherited from ``RmsProblemPhasor``.
+    Runtime equations and independent Jacobian partials use the exact sparse
+    S/Phi representation; time integrators own discretization and assembly.
     """
     __slots__ = (
         "Phi",
@@ -764,9 +967,22 @@ class RmsProblemMultilinear(RmsProblemPhasor):
         "_ml_idx_vars",
         "_ml_uid_to_basis_idx",
         "_ml_uid_to_idx_full",
+        "_ml_runtime_parameters",
+        "_ml_runtime_basis",
+        "_ml_runtime_residual",
+        "_ml_runtime_jacobian",
+        "_ml_runtime_blocks",
+        "_ml_jacobian_plan",
+        "_ml_descriptor_plan",
     )
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args, ssa_only: bool = False, **kwargs) -> None:
+        """Assemble the model, optionally omitting unused symbolic Newton blocks.
+
+        :param ssa_only: Use S/Phi for small-signal Jacobians without compiling symbolic blocks.
+        :param args: Positional phasor problem constructor arguments.
+        :param kwargs: Named phasor problem constructor arguments.
+        """
         self.Phi: sparse.csr_matrix | None = None
         self.S: sparse.csc_matrix | None = None
         self._last_cp_tensor: MultilinearCpTensor | None = None
@@ -776,7 +992,139 @@ class RmsProblemMultilinear(RmsProblemPhasor):
         self._ml_idx_vars: list[int] | None = None
         self._ml_uid_to_basis_idx: dict[int, int] | None = None
         self._ml_uid_to_idx_full: dict[int, int] | None = None
-        super().__init__(*args, **kwargs)
+        self._ml_runtime_parameters: np.ndarray | None = None
+        self._ml_runtime_basis: np.ndarray | None = None
+        self._ml_runtime_residual: np.ndarray | None = None
+        self._ml_runtime_jacobian: sparse.csc_matrix | None = None
+        self._ml_runtime_blocks: MultilinearJacobianBlocks | None = None
+        self._ml_jacobian_plan: MultilinearJacobianPlan | None = None
+        self._ml_descriptor_plan: MultilinearDescriptorPlan | None = None
+        super().__init__(*args, compile_symbolic_jacobians=not ssa_only, **kwargs)
+
+    def _prepare_runtime_basis(self, x: np.ndarray, dx: np.ndarray) -> np.ndarray:
+        """Refresh coefficients and prepare the independent evaluation inputs.
+
+        :param x: Current state and algebraic values.
+        :param dx: Current derivative values, independent of x at this layer.
+        :return: Cached basis in state, algebraic, derivative order.
+        """
+        # Equations stay fixed during numeric evaluation, as in the symbolic
+        # compiled path. Parameter arrays are checked for boundary updates.
+        self.build_multilinear_matrices()
+        n_variables: int = self.get_all_vars_number()
+        if x.shape != (n_variables,) or dx.shape != (self.get_diff_var_number(),):
+            raise ValueError("Multilinear evaluation requires ordered one-dimensional x and dx vectors")
+        else:
+            pass
+        basis: np.ndarray = np.concatenate((x, dx))
+        if self._ml_runtime_basis is None or not np.array_equal(basis, self._ml_runtime_basis):
+            # Copy candidate values: Newton updates often mutate the caller's arrays.
+            self._ml_runtime_basis = basis
+            self._ml_runtime_residual = None
+            self._ml_runtime_jacobian = None
+        else:
+            pass
+        return self._ml_runtime_basis
+
+    def evaluate_equations(self, x: np.ndarray, dx: np.ndarray) -> np.ndarray:
+        """Evaluate raw equations from S/Phi without time discretization.
+
+        :param x: State and algebraic values.
+        :param dx: Independent derivative inputs.
+        :return: Raw state equations followed by algebraic equations.
+        """
+        basis: np.ndarray = self._prepare_runtime_basis(x, dx)
+        if self._ml_runtime_residual is None:
+            monomials: np.ndarray = _multilinear_monomials_csc_numba(
+                self.S.data, self.S.indices, self.S.indptr, basis)
+            self._ml_runtime_residual = np.asarray(self.Phi @ monomials).reshape(-1)
+        else:
+            pass
+        return self._ml_runtime_residual.copy()
+
+    def evaluate_rhs(self, x: np.ndarray, dx: np.ndarray) -> tuple[np.ndarray | None, np.ndarray]:
+        """Split a shared multilinear equation evaluation into f and g.
+
+        :param x: State and algebraic values.
+        :param dx: Independent derivative inputs.
+        :return: State equations (None when absent) and algebraic equations.
+        """
+        residual: np.ndarray = self.evaluate_equations(x, dx)
+        n_states: int = self.get_states_number()
+        return (residual[:n_states] if n_states else None), residual[n_states:]
+
+    def rhs_state(self, x: np.ndarray, dx: np.ndarray) -> np.ndarray:
+        """Evaluate the raw state RHS from the multilinear representation.
+
+        :param x: State and algebraic values.
+        :param dx: Independent derivative inputs.
+        :return: State-equation values.
+        """
+        residual: np.ndarray = self.evaluate_equations(x, dx)
+        return residual[:self.get_states_number()]
+
+    def rhs_algebraic(self, x: np.ndarray, dx: np.ndarray) -> np.ndarray:
+        """Evaluate raw algebraic constraints from the same representation.
+
+        :param x: State and algebraic values.
+        :param dx: Independent derivative inputs.
+        :return: Algebraic-equation values.
+        """
+        residual: np.ndarray = self.evaluate_equations(x, dx)
+        return residual[self.get_states_number():]
+
+    def evaluate_jacobian_partials(
+            self, x: np.ndarray, dx: np.ndarray,
+            derivative_base_indices: np.ndarray | None = None,
+    ) -> tuple[sparse.csc_matrix, sparse.csc_matrix, sparse.csc_matrix,
+               sparse.csc_matrix, sparse.csc_matrix, sparse.csc_matrix]:
+        """Differentiate S/Phi with x and dx treated as independent inputs.
+
+        :param x: State and algebraic values.
+        :param dx: Independent derivative inputs.
+        :param derivative_base_indices: Reserved upstream projection hint.
+        :return: J11, J12, J13, J21, J22, J23 in compiled input order.
+            Blocks borrow reusable buffers until a later evaluation. Copy blocks
+            that must be retained, and do not modify their sparsity structure.
+        """
+        basis: np.ndarray = self._prepare_runtime_basis(x, dx)
+        if self._ml_runtime_jacobian is None:
+            if self._ml_jacobian_plan is None:
+                self._ml_jacobian_plan = MultilinearJacobianPlan(self.S, self.Phi)
+            self._ml_runtime_jacobian = self._ml_jacobian_plan.update(self.S, basis)
+        else:
+            pass
+        jacobian: sparse.csc_matrix = self._ml_runtime_jacobian
+        n_states: int = self.get_states_number()
+        n_variables: int = self.get_all_vars_number()
+        if self._ml_runtime_blocks is None:
+            # The compiled connectivity retains structural zeros. Parameter or
+            # explicit equation rebuilds invalidate both the plan and its blocks.
+            self._ml_runtime_blocks = MultilinearJacobianBlocks(jacobian, n_states, n_variables)
+        else:
+            pass
+        self._ml_runtime_blocks.update(jacobian)
+        return self._ml_runtime_blocks.blocks
+
+    def evaluate_jacobian_blocks(self, x: np.ndarray, dx: np.ndarray, h: float
+                                 ) -> tuple[sparse.csc_matrix, sparse.csc_matrix,
+                                            sparse.csc_matrix, sparse.csc_matrix]:
+        """Return the direct x/y blocks without applying a derivative chain.
+
+        :param x: State and algebraic values.
+        :param dx: Independent derivative inputs.
+        :param h: Legacy adapter argument, unused for raw partials.
+        :return: J11, J12, J21, J22; solvers use six blocks when dx is present.
+        """
+        j11, j12, j13, j21, j22, j23 = self.evaluate_jacobian_partials(x, dx)
+        return j11, j12, j21, j22
+
+    def supports_derivative_jacobian_partials(self) -> bool:
+        """Advertise independent derivative columns to the time integrators.
+
+        :return: True; the solver owns their timestep projection.
+        """
+        return True
 
     def _ensure_multilinear_index_cache(self) -> None:
         """Build and cache multilinear index maps reused across methods."""
@@ -794,13 +1142,33 @@ class RmsProblemMultilinear(RmsProblemPhasor):
         self._ml_idx_vars = [self._uid2idx_vars[v.uid] for v in all_vars_sa]
         self._ml_uid_to_basis_idx = {v.uid: i for i, v in enumerate(all_basis_vars)}
 
-    def build_multilinear_matrices(self) -> tuple[sparse.csc_matrix, sparse.csr_matrix]:
+    def build_multilinear_matrices(self, force_rebuild: bool = False) -> tuple[sparse.csc_matrix, sparse.csr_matrix]:
         """
         Build (S, Phi) multilinear matrices from problem equations.
 
         S encodes monomial structure (variables x monomials),
         Phi encodes equation coefficients (equations x monomials).
+
+        Equation structure and embedded literals are fixed after extraction.
+        Call with ``force_rebuild=True`` after editing either. Runtime and
+        constant-parameter array changes refresh coefficients automatically.
+
+        :param force_rebuild: Re-extract edited equations or embedded literals.
+        :return: Cached or rebuilt monomial structure S and equation coefficients Phi.
         """
+        # Match the compiled evaluator's fixed-equation contract: a cache hit
+        # checks numeric parameter values without walking the expression trees.
+        parameters: np.ndarray = np.concatenate((self._variable_parameters_values, self._constant_params))
+        if (not force_rebuild and self.S is not None and self.Phi is not None
+                and np.array_equal(parameters, self._ml_runtime_parameters)):
+            return self.S, self.Phi
+        else:
+            # Variable lists and ordering may have changed along with equations.
+            self._ml_all_vars_sa = None
+            self._ml_all_basis_vars = None
+            self._ml_idx_vars = None
+            self._ml_uid_to_basis_idx = None
+            self._ml_uid_to_idx_full = None
         self._ensure_multilinear_index_cache()
         all_eqs = list(self._state_eqs) + list(self._algebraic_eqs)
         all_vars = self._ml_all_basis_vars
@@ -875,6 +1243,14 @@ class RmsProblemMultilinear(RmsProblemPhasor):
         Phi = sparse.csr_matrix((p_val, (p_row, p_col)), shape=(n_eq, n_mon))
         self.S = S
         self.Phi = Phi
+        # Parameter updates can change coefficients, factors and even sparsity.
+        self._ml_runtime_parameters = parameters.copy()
+        self._ml_runtime_basis = None
+        self._ml_runtime_residual = None
+        self._ml_runtime_jacobian = None
+        self._ml_runtime_blocks = None
+        self._ml_jacobian_plan = None
+        self._ml_descriptor_plan = None
         return S, Phi
 
     def _term_to_monomial(
@@ -1314,119 +1690,53 @@ class RmsProblemMultilinear(RmsProblemPhasor):
         residual = self.Phi @ varphi
         return np.asarray(residual, dtype=float).reshape(-1)
 
+    def _prepare_descriptor_matrices(self, x: np.ndarray) -> MultilinearDescriptorPlan:
+        """Update shared E/A buffers at the steady-state derivative operating point."""
+        x_vec = np.asarray(x, dtype=float)
+        self.evaluate_jacobian_partials(x_vec, np.zeros(len(self._diff_vars)))
+        if self._ml_descriptor_plan is None:
+            static_columns = sorted(self._ml_idx_vars)
+            derivative_columns = []
+            for derivative in self._diff_vars:
+                if derivative.base_var is None:
+                    continue
+                destination = self._uid2idx_vars.get(derivative.base_var.uid)
+                source = self._ml_uid_to_basis_idx.get(derivative.uid)
+                if destination is not None and destination < len(static_columns) and source is not None:
+                    derivative_columns.append((source, destination))
+            self._ml_descriptor_plan = MultilinearDescriptorPlan(
+                self._ml_runtime_jacobian, static_columns, derivative_columns, len(self._state_vars))
+        self._ml_descriptor_plan.update(self._ml_runtime_jacobian)
+        return self._ml_descriptor_plan
+
     def linearize_multilinear(
             self,
             x: np.ndarray | None = None,
             sparse_output: bool = False,
     ) -> tuple[np.ndarray | sparse.csc_matrix, np.ndarray | sparse.csc_matrix, np.ndarray | sparse.csc_matrix]:
-        """
-        Linearize using multilinear matrices S/Phi and return (E, A, EABC).
-        """
-        self._ensure_multilinear_index_cache()
-        S, Phi = self.build_multilinear_matrices()
-        if x is None:
-            x = self.get_x0()
-        x_vec = np.asarray(x, dtype=float)
-        n_state_alg = len(self._state_vars) + len(self._algebraic_vars)
-        n_diff = len(self._diff_vars)
-
-        if len(x_vec) != n_state_alg:
-            raise ValueError(f"Expected x of size {n_state_alg}, got {len(x_vec)}")
-
-        # Diff variables are evaluated at the operating point. For now, use zeros
-        # (steady-state convention) in the multilinear evaluation vector.
-        v = np.zeros(n_state_alg + n_diff, dtype=float)
-        v[:n_state_alg] = x_vec
-
-        F = self._compute_jacobian_sparse_from_S(S, v)
-        EABC_sparse = (Phi @ F.T).tocsc()
-
-        all_vars = self._ml_all_vars_sa
-        idx_vars = self._ml_idx_vars
-        ordered_pairs = sorted(zip(idx_vars, all_vars), key=lambda t: t[0])
-        idx_vars_ordered = [idx for idx, _ in ordered_pairs]
-        vars_ordered = [v for _, v in ordered_pairs]
-
-        n_eq = EABC_sparse.shape[0]
-        cols_to_take = len(idx_vars_ordered)
-        dim = max(n_eq, cols_to_take)
-
-        A_sparse = EABC_sparse[:, idx_vars_ordered[:cols_to_take]].tocsc()
-        if A_sparse.shape[0] != dim or A_sparse.shape[1] != dim:
-            if A_sparse.shape[1] < dim:
-                right_pad = sparse.csc_matrix((A_sparse.shape[0], dim - A_sparse.shape[1]), dtype=float)
-                A_sparse = sparse.hstack([A_sparse, right_pad], format="csc")
-            if A_sparse.shape[0] < dim:
-                bottom_pad = sparse.csc_matrix((dim - A_sparse.shape[0], dim), dtype=float)
-                A_sparse = sparse.vstack([A_sparse, bottom_pad], format="csc")
-
-        # Build descriptor E with explicit projection matrix using the same
-        # diff->base convention as get_E_matrix.
-        p_row: list[int] = []
-        p_col: list[int] = []
-        p_val: list[float] = []
-        uid_to_basis_idx = self._ml_uid_to_basis_idx
-        for dvar in self._diff_vars:
-            base_var = dvar.base_var
-            if base_var is None:
-                continue
-            dest_col = self._uid2idx_vars.get(base_var.uid)
-            if dest_col is None or dest_col >= cols_to_take:
-                continue
-            deriv_idx = uid_to_basis_idx.get(dvar.uid)
-            if deriv_idx is None:
-                continue
-            p_row.append(deriv_idx)
-            p_col.append(dest_col)
-            p_val.append(1.0)
-
-        P = sparse.csc_matrix((p_val, (p_row, p_col)), shape=(EABC_sparse.shape[1], cols_to_take), dtype=float)
-
-        E_sparse = (EABC_sparse @ P).tocsc()
-
-        n_states = len(self._state_vars)
-        if n_states > 0:
-            diag_rows = np.arange(n_states, dtype=np.int64)
-            I_state = sparse.csc_matrix((np.ones(n_states, dtype=float), (diag_rows, diag_rows)), shape=(dim, dim))
-        else:
-            I_state = sparse.csc_matrix((dim, dim), dtype=float)
-
-        if E_sparse.shape[0] != dim or E_sparse.shape[1] != dim:
-            if E_sparse.shape[1] < dim:
-                right_pad = sparse.csc_matrix((E_sparse.shape[0], dim - E_sparse.shape[1]), dtype=float)
-                E_sparse = sparse.hstack([E_sparse, right_pad], format="csc")
-            if E_sparse.shape[0] < dim:
-                bottom_pad = sparse.csc_matrix((dim - E_sparse.shape[0], dim), dtype=float)
-                E_sparse = sparse.vstack([E_sparse, bottom_pad], format="csc")
-
-        E_sparse = E_sparse - I_state
-
+        """Linearize S/Phi and return independently owned (E, A, full Jacobian)."""
+        matrices = self._prepare_descriptor_matrices(self.get_x0() if x is None else x)
         if sparse_output:
-            return E_sparse, A_sparse, EABC_sparse
-
-        return E_sparse.toarray(), A_sparse.toarray(), EABC_sparse.toarray()
+            return matrices.E.copy(), matrices.A.copy(), self._ml_runtime_jacobian.copy()
+        return matrices.E.toarray(), matrices.A.toarray(), self._ml_runtime_jacobian.toarray()
 
     def get_small_signal_matrices(self, x: np.ndarray, dx: np.ndarray) -> tuple[sparse.csc_matrix, sparse.csc_matrix]:
-        """Build E and A together using one sparse multilinear Jacobian.
+        """Return E and A using cached layouts and shared differentiation.
 
         :param x: State and algebraic operating point.
         :param dx: Derivative inputs (steady-state linearization uses zeros).
-        :return: Descriptor E and static A in CSC format.
+        :return: Independently owned descriptor E and static A in CSC format.
         """
-        # Share symbolic extraction and monomial differentiation between E and A.
-        descriptor: sparse.csc_matrix
-        static: sparse.csc_matrix
-        full: sparse.csc_matrix
-        descriptor, static, full = self.linearize_multilinear(x=x, sparse_output=True)
-        return descriptor, static
+        matrices = self._prepare_descriptor_matrices(x)
+        return matrices.E.copy(), matrices.A.copy()
 
     def get_E_matrix(self, x: np.ndarray, dx: np.ndarray):
-        E, _, _ = self.linearize_multilinear(x=np.asarray(x, dtype=float))
-        return E
+        """Return an owned dense descriptor matrix at the steady-state point."""
+        return self._prepare_descriptor_matrices(x).E.toarray()
 
     def get_static_state_matrix(self, x: np.ndarray, dx: np.ndarray):
-        _, A, _ = self.linearize_multilinear(x=np.asarray(x, dtype=float))
-        return A
+        """Return an owned dense static matrix at the steady-state point."""
+        return self._prepare_descriptor_matrices(x).A.toarray()
 
     @staticmethod
     def _compute_jacobian_sparse_from_S(S: sparse.csc_matrix, v: np.ndarray) -> sparse.csc_matrix:

@@ -1,0 +1,226 @@
+{
+  "case": "Same 14-state controlled zero-diff fixture",
+  "samples": 201,
+  "variables": 75,
+  "monomials": 117,
+  "timings": {
+    "complete_jacobian": {
+      "median_us": 874.0465000300901,
+      "min_us": 665.5469987890683
+    },
+    "cache_validation": {
+      "median_us": 569.2550003004726,
+      "min_us": 437.0359984022798
+    },
+    "differentiate_and_sparse_product": {
+      "median_us": 142.48799925553612,
+      "min_us": 92.70099872082938
+    },
+    "six_block_slices": {
+      "median_us": 157.66600063216174,
+      "min_us": 122.2949995280942
+    }
+  },
+  "profile_top": [
+    {
+      "name": "evaluate_jacobian_blocks",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 920,
+      "calls": 201,
+      "self_ms": 0.547932,
+      "cumulative_ms": 407.68913200000003
+    },
+    {
+      "name": "evaluate_jacobian_partials",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 892,
+      "calls": 201,
+      "self_ms": 2.6787760000000005,
+      "cumulative_ms": 407.1412
+    },
+    {
+      "name": "_prepare_runtime_basis",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 820,
+      "calls": 201,
+      "self_ms": 5.686336,
+      "cumulative_ms": 252.39705
+    },
+    {
+      "name": "build_multilinear_matrices",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 956,
+      "calls": 201,
+      "self_ms": 23.413264,
+      "cumulative_ms": 241.70239400000003
+    },
+    {
+      "name": "_expression_key",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/block_multilinearization.py",
+      "line": 18,
+      "calls": 150951,
+      "self_ms": 91.77797600000001,
+      "cumulative_ms": 194.997742
+    },
+    {
+      "name": "<genexpr>",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 970,
+      "calls": 12462,
+      "self_ms": 4.164149000000001,
+      "cumulative_ms": 175.23997100000003
+    },
+    {
+      "name": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_compressed.py",
+      "line": 30,
+      "calls": 2211,
+      "self_ms": 11.123344,
+      "cumulative_ms": 87.13483400000001
+    },
+    {
+      "name": "__getitem__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_index.py",
+      "line": 29,
+      "calls": 1206,
+      "self_ms": 4.664318000000001,
+      "cumulative_ms": 82.04792800000001
+    },
+    {
+      "name": "<built-in method builtins.sorted>",
+      "file": "~",
+      "line": 0,
+      "calls": 35979,
+      "self_ms": 77.184743,
+      "cumulative_ms": 77.184743
+    },
+    {
+      "name": "_get_sliceXslice",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_compressed.py",
+      "line": 550,
+      "calls": 1206,
+      "self_ms": 1.471648,
+      "cumulative_ms": 65.319626
+    },
+    {
+      "name": "_get_submatrix",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_compressed.py",
+      "line": 706,
+      "calls": 1206,
+      "self_ms": 4.716725,
+      "cumulative_ms": 63.663069
+    },
+    {
+      "name": "_get_index_dtype",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_base.py",
+      "line": 1525,
+      "calls": 2613,
+      "self_ms": 5.555723,
+      "cumulative_ms": 36.108429
+    },
+    {
+      "name": "<built-in method builtins.isinstance>",
+      "file": "~",
+      "line": 0,
+      "calls": 389739,
+      "self_ms": 33.105104000000004,
+      "cumulative_ms": 35.411969
+    },
+    {
+      "name": "get_index_dtype",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_sputils.py",
+      "line": 264,
+      "calls": 2613,
+      "self_ms": 19.156187000000003,
+      "cumulative_ms": 28.290975000000003
+    },
+    {
+      "name": "__matmul__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_base.py",
+      "line": 919,
+      "calls": 201,
+      "self_ms": 0.31613800000000003,
+      "cumulative_ms": 26.432240000000004
+    },
+    {
+      "name": "<genexpr>",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 969,
+      "calls": 3015,
+      "self_ms": 1.155552,
+      "cumulative_ms": 25.077472
+    },
+    {
+      "name": "_matmul_dispatch",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_base.py",
+      "line": 788,
+      "calls": 201,
+      "self_ms": 0.6474660000000001,
+      "cumulative_ms": 24.771949000000003
+    },
+    {
+      "name": "check_format",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_compressed.py",
+      "line": 166,
+      "calls": 2211,
+      "self_ms": 7.3857740000000005,
+      "cumulative_ms": 24.411018000000002
+    },
+    {
+      "name": "_matmul_sparse",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_compressed.py",
+      "line": 415,
+      "calls": 201,
+      "self_ms": 2.387873,
+      "cumulative_ms": 23.278548000000004
+    },
+    {
+      "name": "_compute_jacobian_sparse_from_S",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 1623,
+      "calls": 201,
+      "self_ms": 4.4576839999999995,
+      "cumulative_ms": 19.931975
+    },
+    {
+      "name": "prune",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_compressed.py",
+      "line": 1118,
+      "calls": 2211,
+      "self_ms": 6.776845,
+      "cumulative_ms": 15.039745
+    },
+    {
+      "name": "tocsc",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_csr.py",
+      "line": 73,
+      "calls": 201,
+      "self_ms": 1.717891,
+      "cumulative_ms": 13.874263000000001
+    },
+    {
+      "name": "__getitem__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/numpy/lib/_index_tricks_impl.py",
+      "line": 344,
+      "calls": 402,
+      "self_ms": 8.251064000000001,
+      "cumulative_ms": 12.231056
+    },
+    {
+      "name": "_validate_indices",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_index.py",
+      "line": 298,
+      "calls": 1206,
+      "self_ms": 7.192838000000001,
+      "cumulative_ms": 10.267754
+    },
+    {
+      "name": "T",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_base.py",
+      "line": 390,
+      "calls": 201,
+      "self_ms": 0.166087,
+      "cumulative_ms": 9.593660999999999
+    }
+  ]
+}

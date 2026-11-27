@@ -2985,7 +2985,8 @@ class RMSCompiler(EquationCompiler):
 
     def compile_sparse_jacobian(self, eqs: List[Expr],
                                 wrt_vars: List[Var],
-                                func_name: str) -> Callable[[Vec, Vec, Vec, Vec, float], sp.csc_matrix]:
+                                func_name: str,
+                                independent_partials: bool = False) -> Callable[[Vec, Vec, Vec, Vec, float], sp.csc_matrix]:
         """
         Compiles a sparse Jacobian evaluator using an O(N) structural extraction algorithm.
 
@@ -2993,6 +2994,7 @@ class RMSCompiler(EquationCompiler):
             eqs (List[Expr]): The list of symbolic equations (F or G).
             wrt_vars (List[Var]): The variables to differentiate with respect to (x or y).
             func_name (str): The desired name for the compiled target function.
+            independent_partials (bool): Hold derivative inputs independent instead of applying a timestep chain.
 
         Returns:
             Callable: A function that populates and returns a scipy.sparse.csc_matrix.
@@ -3003,7 +3005,7 @@ class RMSCompiler(EquationCompiler):
         for row, eq in enumerate(eqs):
             for uid in _collect_candidate_wrt_uids(eq, wrt_map):
                 col, var = wrt_map[uid]
-                d_expr = eq.diff(var, dt=self.dt_var)
+                d_expr = eq.diff(var, dt=None if independent_partials else self.dt_var)
                 if not (isinstance(d_expr, Const) and d_expr.value == 0):
                     triplets.append((col, row, d_expr))
 

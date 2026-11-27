@@ -19,10 +19,12 @@ from VeraGridEngine.Simulations.driver_template import DriverTemplate
 from VeraGridEngine.Simulations.PowerFlow.power_flow_results import PowerFlowResults
 from VeraGridEngine.Simulations.SmallSignalStabilityRms.small_signal_options import RmsSmallSignalStabilityOptions
 from VeraGridEngine.Simulations.SmallSignalStabilityRms.small_signal_results import SmallSignalStabilityRmsResults
-from VeraGridEngine.enumerations import EngineType, SimulationTypes
+from VeraGridEngine.enumerations import EngineType, SimulationTypes, RmsProblemTypes
 from VeraGridEngine.Simulations.Rms.rms_options import RmsOptions
 from VeraGridEngine.basic_structures import Vec, Mat
 from VeraGridEngine.Simulations.Rms.problems.rms_problem_dae import RmsProblemDae, RmsProblemTemplate
+from VeraGridEngine.Simulations.Rms.problems.rms_problem_phasor import RmsProblemPhasor
+from VeraGridEngine.Simulations.Rms.problems.rms_problem_multilinear import RmsProblemMultilinear
 from VeraGridEngine.enumerations import DynamicIntegrationMethod
 from VeraGridEngine.Simulations.Rms.numerical.back_euler_fx import BackEulerImplicitIntegration
 from VeraGridEngine.Utils.NumericalMethods.external_sparse_solver_interface import SparseLinearSolverBackendProvider
@@ -292,8 +294,9 @@ def run_dense_small_signal_stability(problem: RmsProblemTemplate,
 
     # We obtain the balanced matrix
 
-    differential_vars = problem.get_diff_var_number()
-    if differential_vars == 0:
+    current_balance = isinstance(problem, RmsProblemPhasor)
+    use_pencil = current_balance or bool(problem.get_diff_var_number())
+    if not use_pencil:
         # Scipy returns w such that w^TA = lambda w^H. We must conjugate it to W^TA = lambda W^T.
         A_bal, A_orig = compute_state_matrix(problem=problem, x=x, dx=dx)
         A_bal += sp.eye(A_bal.shape[0]) * 1e-10
@@ -302,7 +305,8 @@ def run_dense_small_signal_stability(problem: RmsProblemTemplate,
         E_raw, A_raw = problem.get_small_signal_matrices(x, dx)
         E_matrix = E_raw.toarray() if sp.issparse(E_raw) else np.asarray(E_raw, dtype=float)
         A_dense = A_raw.toarray() if sp.issparse(A_raw) else np.asarray(A_raw, dtype=float)
-        A_dense += np.eye(A_dense.shape[0]) * 1e-7
+        if not current_balance:
+            A_dense += np.eye(A_dense.shape[0]) * 1e-7
         A_orig = A_dense.copy()
         # Convert to dense for eig
         eig_results = list(la.eig(A_dense, -E_matrix, left=True, right=True))
@@ -311,13 +315,16 @@ def run_dense_small_signal_stability(problem: RmsProblemTemplate,
     w_raw = eig_results[1]
     v = eig_results[2]
 
+    if current_balance:
+        finite = np.isfinite(eigenvalues)
+        eigenvalues, w_raw, v = eigenvalues[finite], w_raw[:, finite], v[:, finite]
     w = w_raw.conj()
 
     # Ensure eigenvectors are complex (scipy may return float64 for real eigenvalues)
     v = v.astype(np.complex128, copy=False)
     w = w.astype(np.complex128, copy=False)
 
-    if differential_vars == 0:
+    if not use_pencil:
         participation_factors = compute_participation_factors(v=v, w=w)
     else:
         participation_factors = compute_participation_factors_generalized(v=v, w=w, E=E_matrix)
@@ -717,10 +724,17 @@ class SmallSignalStabilityRmsDriver(DriverTemplate):
 
         events_group = RmsEventsGroup("simulation1")
 
-        self.problem = RmsProblemDae(grid=grid,
-                                     options=self.rms_options,
-                                     pf_results=pf_results,
-                                     logger=self.logger)
+        if self.rms_options.problem_type == RmsProblemTypes.Multilinear:
+            # Small-signal analysis uses exact S/Phi partials, so no symbolic
+            # Newton block compilation is needed after assembling the model.
+            self.problem = RmsProblemMultilinear(
+                grid=grid, options=self.rms_options, pf_results=pf_results,
+                logger=self.logger, ssa_only=True)
+        else:
+            problem_type = (RmsProblemPhasor if self.rms_options.problem_type == RmsProblemTypes.CurrentBalance
+                            else RmsProblemDae)
+            self.problem = problem_type(grid=grid, options=self.rms_options,
+                                        pf_results=pf_results, logger=self.logger)
 
         self.problem.set_events_group(events_group)
 
@@ -802,7 +816,7 @@ class SmallSignalStabilityRmsDriver(DriverTemplate):
         self.report_progress(55.0)
 
         n = self.problem.get_states_number() + self.problem.get_diff_var_number()
-        if self.k >= n - 1 or self.k == 0:
+        if isinstance(self.problem, RmsProblemPhasor) or self.k >= n - 1 or self.k == 0:
             # The dense solver returns the complete modal spectrum when all
             # system modes have been requested.
             self.report_progress(60.0)

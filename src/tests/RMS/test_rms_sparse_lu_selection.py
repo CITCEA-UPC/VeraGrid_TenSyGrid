@@ -561,7 +561,7 @@ def test_build_back_euler_solver_selects_class_and_passes_provider(problem_type:
     assert solver._cancel_checker is not None
 
 
-@pytest.mark.parametrize("problem_type", [RmsProblemTypes.CurrentBalance, RmsProblemTypes.Multilinear])
+@pytest.mark.parametrize("problem_type", [RmsProblemTypes.Tensygrid])
 def test_build_back_euler_solver_rejects_types_without_back_euler(problem_type: RmsProblemTypes) -> None:
     """
     Problem types without a Backward Euler solver raise ValueError naming the type.

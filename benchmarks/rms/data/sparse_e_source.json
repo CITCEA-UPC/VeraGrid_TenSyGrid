@@ -1,0 +1,6 @@
+{
+  "path": "/home/pablo/Desktop/eroots/VeraGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_dae.py",
+  "method_sha256": "7e70e78b64f0b7245310f6a8a1cbcc8fb131d8b6e4f82395867efc8a63ea7d72",
+  "method_line": 3025,
+  "scope": "Exact method body in subclass; common TenSyGrid runtime to isolate sparse-E change"
+}

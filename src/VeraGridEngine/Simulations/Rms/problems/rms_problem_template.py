@@ -95,6 +95,33 @@ class RmsProblemTemplate(ABC):
     def get_diff_var_number(self) -> int:
         return 0
 
+    def get_diff_vars(self) -> List[Var]:
+        """Return derivative inputs in the problem's evaluation order.
+
+        :return: Ordered symbolic derivative variables.
+        """
+        return list()
+
+    def get_diff_var_orders(self) -> np.ndarray:
+        """Return the time derivative order of each derivative input."""
+        orders = []
+        for derivative in self.get_diff_vars():
+            order = 0
+            while derivative.base_var is not None:
+                derivative = derivative.base_var
+                order += 1
+            orders.append(order)
+        return np.asarray(orders, dtype=np.intp)
+
+    def get_diff_var_base_indices(self) -> np.ndarray:
+        """Return the trial-variable column underlying each derivative input."""
+        indices = []
+        for derivative in self.get_diff_vars():
+            while derivative.base_var is not None:
+                derivative = derivative.base_var
+            indices.append(self.uid2idx_vars[derivative.uid])
+        return np.asarray(indices, dtype=np.intp)
+
     def get_algebraic_var_number(self) -> int:
         return 0
 
@@ -145,6 +172,60 @@ class RmsProblemTemplate(ABC):
 
     def get_j22(self, x: Vec, dx: Vec, h: float):
         raise NotImplementedError("get_j22")
+
+    def evaluate_rhs(self, x: Vec, dx: Vec):
+        """Return differential and algebraic equation values at ``(x, dx)``."""
+        algebraic = self.rhs_algebraic(x, dx)
+        state = self.rhs_state(x, dx) if self.get_states_number() else None
+        return state, algebraic
+
+    def evaluate_equations(self, x: Vec, dx: Vec) -> Vec:
+        """Return raw differential and algebraic equations in solver row order."""
+        state, algebraic = self.evaluate_rhs(x, dx)
+        if state is None:
+            return algebraic
+        return np.r_[state, algebraic]
+
+    def evaluate_jacobian_blocks(self, x: Vec, dx: Vec, h: float):
+        """Return the equation Jacobian blocks at ``(x, dx)``."""
+        if not self.get_states_number():
+            return None, None, None, self.get_j22(x, dx, h)
+        return (self.get_j11(x, dx, h), self.get_j12(x, dx, h),
+                self.get_j21(x, dx, h), self.get_j22(x, dx, h))
+
+    def evaluate_equation_jacobian(self, x: Vec, dx: Vec) -> sp.csc_matrix:
+        """Return d(f,g)/d(x,y), holding derivative inputs fixed."""
+        j11, j12, _, j21, j22, _ = self.evaluate_jacobian_partials(x, dx)
+        if not self.get_states_number():
+            return j22.tocsc()
+        return sp.bmat(((j11, j12), (j21, j22)), format="csc")
+
+    def has_fixed_equation_jacobian_pattern(self) -> bool:
+        """Whether each returned CSC object's structure is immutable.
+
+        Implementations opting in must return a new matrix object when the
+        pattern changes. Numerical data may be updated in place.
+        """
+        return False
+
+    def evaluate_jacobian_partials(self, x: Vec, dx: Vec,
+                                   derivative_base_indices: np.ndarray | None = None):
+        """Return J11/J12/J13/J21/J22/J23 for first-order derivative inputs.
+
+        Problems without derivative inputs need only one four-block evaluation.
+        Vectorized problems with derivative inputs override this method.
+        """
+        if self.get_diff_var_number():
+            raise NotImplementedError("Derivative-variable Jacobian partials are not available")
+        j11, j12, j21, j22 = self.evaluate_jacobian_blocks(x, dx, 1.0)
+        n_states = self.get_states_number()
+        n_algebraic = j22.shape[0]
+        return (j11, j12, sp.csc_matrix((n_states, 0)),
+                j21, j22, sp.csc_matrix((n_algebraic, 0)))
+
+    def supports_derivative_jacobian_partials(self) -> bool:
+        """Whether this problem can separate first-order derivative inputs."""
+        return False
 
     def get_E_matrix(self, x:Vec, dx:Vec):
         raise NotImplementedError("get_E_matrix")

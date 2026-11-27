@@ -1,0 +1,361 @@
+{
+  "engine": "/home/pablo/Desktop/eroots/VeraGrid/src/VeraGridEngine/api.py",
+  "commit": "7ec7fd3455afa2bf6272c9bd338683543fd51d4e",
+  "grid": "/home/pablo/Desktop/eroots/VeraGrid/trunk/dynamics/small_signal/ieee14_rms_sss.veragrid",
+  "grid_sha256": "6f463f050e555648508652b02fcd7ce316ca49d0e37c7e302d2d355114a9a4a1",
+  "buses": 14,
+  "generators": 5,
+  "models": "GENROU + TGOV1 on all five generators; four ESST3A and one EXST1 exciters; all dynamic states explicit",
+  "controls": "Active machine/governor/exciter dynamics; no frozen torque or field",
+  "blas_threads": 1,
+  "comparison": "Exact to_implicit reformulation of same device equations; implicit full-pencil and native explicit reduced-state solvers both return finite modes and participation factors",
+  "E_not_called_on_zero_diff_path": true,
+  "cache": "Existing library/disk caches; one warm-up pair then seven alternating-order pairs",
+  "runs": [
+    {
+      "warmup": true,
+      "index": 0,
+      "backends": {
+        "zero_diff_explicit": {
+          "copy_and_formulation_s": 0.0847910470001807,
+          "construction_and_compilation_s": 0.9107514979987172,
+          "variables": 351,
+          "states": 56,
+          "derivative_inputs": 0,
+          "residual_inf": 1.3822831768095512e-12,
+          "ssa_s": 0.010069717998703709,
+          "reduced_matrix_s": 0.001863067998783663,
+          "load_s": 3.0221990310001274,
+          "model_setup_s": 0.0341988569998648,
+          "power_flow_s": 1.5727011369999673,
+          "pipeline_s": 5.634711287997561,
+          "finite_modes": 56
+        },
+        "implicit": {
+          "copy_and_formulation_s": 0.08605096099927323,
+          "construction_and_compilation_s": 1.321936739001103,
+          "variables": 351,
+          "states": 0,
+          "derivative_inputs": 56,
+          "residual_inf": 1.3822831768095512e-12,
+          "matrix_assembly_s": 0.18079840000063996,
+          "eigensolve_and_postprocess_s": 0.09993118800048251,
+          "ssa_s": 0.28072958800112247,
+          "load_s": 3.0221990310001274,
+          "model_setup_s": 0.0341988569998648,
+          "power_flow_s": 1.5727011369999673,
+          "pipeline_s": 6.317816313001458,
+          "finite_modes": 56
+        }
+      },
+      "eigenvalue_max_abs_error": 1.0353625611943181e-10,
+      "shared_initial_point_max_abs_error": 0.0
+    },
+    {
+      "warmup": false,
+      "index": 1,
+      "backends": {
+        "implicit": {
+          "copy_and_formulation_s": 0.08050551700034703,
+          "construction_and_compilation_s": 0.8027055859984102,
+          "variables": 351,
+          "states": 0,
+          "derivative_inputs": 56,
+          "residual_inf": 1.3822831768095512e-12,
+          "matrix_assembly_s": 0.18049995900037175,
+          "eigensolve_and_postprocess_s": 0.11205012099890155,
+          "ssa_s": 0.2925500799992733,
+          "load_s": 3.4946784649982874,
+          "model_setup_s": 0.03338570199957758,
+          "power_flow_s": 0.01974939899992023,
+          "pipeline_s": 4.723574748995816,
+          "finite_modes": 56
+        },
+        "zero_diff_explicit": {
+          "copy_and_formulation_s": 0.08319704699897557,
+          "construction_and_compilation_s": 0.7996492750007747,
+          "variables": 351,
+          "states": 56,
+          "derivative_inputs": 0,
+          "residual_inf": 1.3822831768095512e-12,
+          "ssa_s": 0.002704382999581867,
+          "reduced_matrix_s": 0.0014162579991534585,
+          "load_s": 3.4946784649982874,
+          "model_setup_s": 0.03338570199957758,
+          "power_flow_s": 0.01974939899992023,
+          "pipeline_s": 4.433364270997117,
+          "finite_modes": 56
+        }
+      },
+      "eigenvalue_max_abs_error": 1.0353625611943181e-10,
+      "shared_initial_point_max_abs_error": 0.0
+    },
+    {
+      "warmup": false,
+      "index": 2,
+      "backends": {
+        "zero_diff_explicit": {
+          "copy_and_formulation_s": 0.0952346829999442,
+          "construction_and_compilation_s": 0.8012356010003714,
+          "variables": 351,
+          "states": 56,
+          "derivative_inputs": 0,
+          "residual_inf": 1.3822831768095512e-12,
+          "ssa_s": 0.003476041998510482,
+          "reduced_matrix_s": 0.0014790709992666962,
+          "load_s": 3.532023215000663,
+          "model_setup_s": 0.03828176000024541,
+          "power_flow_s": 0.021961970000120346,
+          "pipeline_s": 4.492213270999855,
+          "finite_modes": 56
+        },
+        "implicit": {
+          "copy_and_formulation_s": 0.08126971199999389,
+          "construction_and_compilation_s": 0.8274877389994799,
+          "variables": 351,
+          "states": 0,
+          "derivative_inputs": 56,
+          "residual_inf": 1.3822831768095512e-12,
+          "matrix_assembly_s": 0.2256964150001295,
+          "eigensolve_and_postprocess_s": 0.10967984299895761,
+          "ssa_s": 0.3353762579990871,
+          "load_s": 3.532023215000663,
+          "model_setup_s": 0.03828176000024541,
+          "power_flow_s": 0.021961970000120346,
+          "pipeline_s": 4.83640065399959,
+          "finite_modes": 56
+        }
+      },
+      "eigenvalue_max_abs_error": 1.0353625611943181e-10,
+      "shared_initial_point_max_abs_error": 0.0
+    },
+    {
+      "warmup": false,
+      "index": 3,
+      "backends": {
+        "implicit": {
+          "copy_and_formulation_s": 0.08072123700003431,
+          "construction_and_compilation_s": 0.7992332710000483,
+          "variables": 351,
+          "states": 0,
+          "derivative_inputs": 56,
+          "residual_inf": 1.3822831768095512e-12,
+          "matrix_assembly_s": 0.17329722000067704,
+          "eigensolve_and_postprocess_s": 0.10346335199938039,
+          "ssa_s": 0.27676057200005744,
+          "load_s": 3.694741901999805,
+          "model_setup_s": 0.03353707700080122,
+          "power_flow_s": 0.020893413000521832,
+          "pipeline_s": 4.905887472001268,
+          "finite_modes": 56
+        },
+        "zero_diff_explicit": {
+          "copy_and_formulation_s": 0.0848260910006502,
+          "construction_and_compilation_s": 0.7968337300007988,
+          "variables": 351,
+          "states": 56,
+          "derivative_inputs": 0,
+          "residual_inf": 1.3822831768095512e-12,
+          "ssa_s": 0.002944709000075818,
+          "reduced_matrix_s": 0.001451321999411448,
+          "load_s": 3.694741901999805,
+          "model_setup_s": 0.03353707700080122,
+          "power_flow_s": 0.020893413000521832,
+          "pipeline_s": 4.633776922002653,
+          "finite_modes": 56
+        }
+      },
+      "eigenvalue_max_abs_error": 1.0353625611943181e-10,
+      "shared_initial_point_max_abs_error": 0.0
+    },
+    {
+      "warmup": false,
+      "index": 4,
+      "backends": {
+        "zero_diff_explicit": {
+          "copy_and_formulation_s": 0.0884937800001353,
+          "construction_and_compilation_s": 0.8061887510011729,
+          "variables": 351,
+          "states": 56,
+          "derivative_inputs": 0,
+          "residual_inf": 1.3822831768095512e-12,
+          "ssa_s": 0.00345581600049627,
+          "reduced_matrix_s": 0.001837992998844129,
+          "load_s": 3.7186521629992058,
+          "model_setup_s": 0.033791007999752765,
+          "power_flow_s": 0.019553232999896863,
+          "pipeline_s": 4.67013475100066,
+          "finite_modes": 56
+        },
+        "implicit": {
+          "copy_and_formulation_s": 0.08319796899922949,
+          "construction_and_compilation_s": 0.8062088780006889,
+          "variables": 351,
+          "states": 0,
+          "derivative_inputs": 56,
+          "residual_inf": 1.3822831768095512e-12,
+          "matrix_assembly_s": 0.21686733699971228,
+          "eigensolve_and_postprocess_s": 0.10445537099985813,
+          "ssa_s": 0.3213227079995704,
+          "load_s": 3.7186521629992058,
+          "model_setup_s": 0.033791007999752765,
+          "power_flow_s": 0.019553232999896863,
+          "pipeline_s": 4.982725958998344,
+          "finite_modes": 56
+        }
+      },
+      "eigenvalue_max_abs_error": 1.0353625611943181e-10,
+      "shared_initial_point_max_abs_error": 0.0
+    },
+    {
+      "warmup": false,
+      "index": 5,
+      "backends": {
+        "implicit": {
+          "copy_and_formulation_s": 0.09853178999946977,
+          "construction_and_compilation_s": 0.9280082650002441,
+          "variables": 351,
+          "states": 0,
+          "derivative_inputs": 56,
+          "residual_inf": 1.3822831768095512e-12,
+          "matrix_assembly_s": 0.19398333599929174,
+          "eigensolve_and_postprocess_s": 0.12383430600129941,
+          "ssa_s": 0.31781764200059115,
+          "load_s": 3.851460419000432,
+          "model_setup_s": 0.034733014999801526,
+          "power_flow_s": 0.01938315400002466,
+          "pipeline_s": 5.249934285000563,
+          "finite_modes": 56
+        },
+        "zero_diff_explicit": {
+          "copy_and_formulation_s": 0.09735177099901193,
+          "construction_and_compilation_s": 0.8308352479998575,
+          "variables": 351,
+          "states": 56,
+          "derivative_inputs": 0,
+          "residual_inf": 1.3822831768095512e-12,
+          "ssa_s": 0.0029504000012821052,
+          "reduced_matrix_s": 0.0017206800002895761,
+          "load_s": 3.851460419000432,
+          "model_setup_s": 0.034733014999801526,
+          "power_flow_s": 0.01938315400002466,
+          "pipeline_s": 4.83671400700041,
+          "finite_modes": 56
+        }
+      },
+      "eigenvalue_max_abs_error": 1.0353625611943181e-10,
+      "shared_initial_point_max_abs_error": 0.0
+    },
+    {
+      "warmup": false,
+      "index": 6,
+      "backends": {
+        "zero_diff_explicit": {
+          "copy_and_formulation_s": 0.08911795199855987,
+          "construction_and_compilation_s": 0.83565521699893,
+          "variables": 351,
+          "states": 56,
+          "derivative_inputs": 0,
+          "residual_inf": 1.3822831768095512e-12,
+          "ssa_s": 0.002813391000017873,
+          "reduced_matrix_s": 0.0017292849988734815,
+          "load_s": 3.8180635349999648,
+          "model_setup_s": 0.03725612000016554,
+          "power_flow_s": 0.020879075998891494,
+          "pipeline_s": 4.8037852909965295,
+          "finite_modes": 56
+        },
+        "implicit": {
+          "copy_and_formulation_s": 0.08871064400045725,
+          "construction_and_compilation_s": 0.8744638910011417,
+          "variables": 351,
+          "states": 0,
+          "derivative_inputs": 56,
+          "residual_inf": 1.3822831768095512e-12,
+          "matrix_assembly_s": 0.18650330399941595,
+          "eigensolve_and_postprocess_s": 0.11168454799917527,
+          "ssa_s": 0.2981878519985912,
+          "load_s": 3.8180635349999648,
+          "model_setup_s": 0.03725612000016554,
+          "power_flow_s": 0.020879075998891494,
+          "pipeline_s": 5.137561117999212,
+          "finite_modes": 56
+        }
+      },
+      "eigenvalue_max_abs_error": 1.0353625611943181e-10,
+      "shared_initial_point_max_abs_error": 0.0
+    },
+    {
+      "warmup": false,
+      "index": 7,
+      "backends": {
+        "implicit": {
+          "copy_and_formulation_s": 0.08915612100099679,
+          "construction_and_compilation_s": 0.8524111669994454,
+          "variables": 351,
+          "states": 0,
+          "derivative_inputs": 56,
+          "residual_inf": 1.3822831768095512e-12,
+          "matrix_assembly_s": 0.18647565399987798,
+          "eigensolve_and_postprocess_s": 0.10978378199979488,
+          "ssa_s": 0.29625943599967286,
+          "load_s": 4.018647777000297,
+          "model_setup_s": 0.03557204599928809,
+          "power_flow_s": 0.022034941999663715,
+          "pipeline_s": 5.3140814889993635,
+          "finite_modes": 56
+        },
+        "zero_diff_explicit": {
+          "copy_and_formulation_s": 0.09208683499855397,
+          "construction_and_compilation_s": 0.8564324979997764,
+          "variables": 351,
+          "states": 56,
+          "derivative_inputs": 0,
+          "residual_inf": 1.3822831768095512e-12,
+          "ssa_s": 0.0029667589988093823,
+          "reduced_matrix_s": 0.001767794999977923,
+          "load_s": 4.018647777000297,
+          "model_setup_s": 0.03557204599928809,
+          "power_flow_s": 0.022034941999663715,
+          "pipeline_s": 5.027740856996388,
+          "finite_modes": 56
+        }
+      },
+      "eigenvalue_max_abs_error": 1.0353625611943181e-10,
+      "shared_initial_point_max_abs_error": 0.0
+    }
+  ],
+  "medians": {
+    "zero_diff_explicit": {
+      "copy_and_formulation_s": 0.08911795199855987,
+      "construction_and_compilation_s": 0.8061887510011729,
+      "variables": 351.0,
+      "states": 56.0,
+      "derivative_inputs": 0.0,
+      "residual_inf": 1.3822831768095512e-12,
+      "ssa_s": 0.0029504000012821052,
+      "reduced_matrix_s": 0.0017206800002895761,
+      "load_s": 3.7186521629992058,
+      "model_setup_s": 0.034733014999801526,
+      "power_flow_s": 0.020879075998891494,
+      "pipeline_s": 4.67013475100066,
+      "finite_modes": 56.0
+    },
+    "implicit": {
+      "copy_and_formulation_s": 0.08319796899922949,
+      "construction_and_compilation_s": 0.8274877389994799,
+      "variables": 351.0,
+      "states": 0.0,
+      "derivative_inputs": 56.0,
+      "residual_inf": 1.3822831768095512e-12,
+      "matrix_assembly_s": 0.18650330399941595,
+      "eigensolve_and_postprocess_s": 0.10978378199979488,
+      "ssa_s": 0.2981878519985912,
+      "load_s": 3.7186521629992058,
+      "model_setup_s": 0.034733014999801526,
+      "power_flow_s": 0.020879075998891494,
+      "pipeline_s": 4.982725958998344,
+      "finite_modes": 56.0
+    }
+  }
+}

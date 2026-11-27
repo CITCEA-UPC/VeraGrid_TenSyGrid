@@ -1,0 +1,49 @@
+{
+  "model": "Native sixth-order GENQEC reference; explicit states; fixed PF-seeded torque and field",
+  "formulation": "PowerBalance RmsProblemDae; polar bus voltages",
+  "blas_threads": 1,
+  "cases": [
+    {
+      "case": "IEEE39",
+      "variables": 574,
+      "states": 60,
+      "derivative_inputs": 0,
+      "initial_residual_inf": 1.361977197689157e-10,
+      "load_s": 2.850844294000126,
+      "model_setup_s": 0.06286942200131307,
+      "power_flow_s": 3.1953420249992632,
+      "construction_s": 1.966929752001306,
+      "median_ssa_s": 0.00849993900010304,
+      "ssa_samples_s": [
+        1.0996831369993743,
+        0.00849993900010304,
+        0.008192401999622234
+      ],
+      "median_reduced_matrix_s": 0.005699216000721208,
+      "first_pipeline_s": 9.175668630001383,
+      "pipeline_using_median_ssa_s": 8.084485432002111,
+      "finite_modes": 60
+    },
+    {
+      "case": "IEEE118",
+      "variables": 2664,
+      "states": 324,
+      "derivative_inputs": 0,
+      "initial_residual_inf": 8.970491016668802e-12,
+      "load_s": 0.1013529310002923,
+      "model_setup_s": 0.7015671159988415,
+      "power_flow_s": 0.02274236499943072,
+      "construction_s": 8.056209820000731,
+      "median_ssa_s": 0.13885920199936663,
+      "ssa_samples_s": [
+        0.15404315300111193,
+        0.13885920199936663,
+        0.12952992899954552
+      ],
+      "median_reduced_matrix_s": 0.07702727200012305,
+      "first_pipeline_s": 9.035915385000408,
+      "pipeline_using_median_ssa_s": 9.020731433998662,
+      "finite_modes": 324
+    }
+  ]
+}

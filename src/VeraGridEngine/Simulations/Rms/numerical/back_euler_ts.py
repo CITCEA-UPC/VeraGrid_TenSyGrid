@@ -9,8 +9,7 @@ import time
 import scipy.sparse as sp
 from scipy.sparse import csc_matrix
 
-from VeraGridEngine.Simulations.Rms.problems.rms_problem_dae import RmsProblemDae
-from VeraGridEngine.Utils.Sparse.csc import pack_4_by_4_scipy
+from VeraGridEngine.Simulations.Rms.jacobian_assembler import JacobianAssembler
 from VeraGridEngine.basic_structures import Vec, Mat
 from VeraGridEngine.Simulations.Rms.problems.rms_problem_template import RmsProblemTemplate
 
@@ -21,6 +20,7 @@ class BackEulerImplicitTensygrid:
     """
     __slots__ = (
         "problem",
+        "_jacobian_assembler",
         "t0",
         "h",
         "max_iter_0",
@@ -30,7 +30,7 @@ class BackEulerImplicitTensygrid:
     )
 
     def __init__(self,
-                 problem: RmsProblemDae,
+                 problem: RmsProblemTemplate,
                  t0: float,
                  t_end: float,
                  h: float,
@@ -40,6 +40,7 @@ class BackEulerImplicitTensygrid:
         :param problem:
         """
         self.problem = problem
+        self._jacobian_assembler: JacobianAssembler = JacobianAssembler()
         self.t0 = t0
         self.h = h
         self.max_iter_0 = max_iter
@@ -59,55 +60,37 @@ class BackEulerImplicitTensygrid:
         :param xn:
         :return f_state_update or f_algeb
         """
-        f_algeb = self.problem.rhs_algebraic(x, dx)
-
-        if self.problem.get_states_number() > 0:
-            f_state = self.problem.rhs_state(x, dx)
-            f_state_update = x[:self.problem.get_states_number()] - xn[:self.problem.get_states_number()] - h * f_state
-            return np.r_[f_state_update, f_algeb]
-
+        f_state, f_algeb = self.problem.evaluate_rhs(x, dx)
+        n_states: int = self.problem.get_states_number()
+        if n_states:
+            return np.r_[x[:n_states] - xn[:n_states] - h * f_state, f_algeb]
         else:
             return f_algeb
 
-    def _jacobian_implicit(self,
-                           x: Vec,
-                           dx: Vec,
-                           h: float) -> sp.csc_matrix:
+    def _jacobian_implicit(self, x: Vec, dx: Vec, h: float) -> sp.csc_matrix:
+        """Assemble the legacy integrator through the upstream partials API.
+
+        :param x: Candidate endpoint.
+        :param dx: Independent derivative inputs.
+        :param h: Local step size.
+        :return: Backward Euler Newton matrix.
         """
-        :param x: vector or variables' values
-        :param dx: vector of diff values
-        :param h: step
-        :return:
-        """
-
-        """
-                  state Var    algeb var
-        state eq |I - h * J11 | - h* J12  |    | ∆ state var|    | ∆ state eq |
-                 |            |           |    |            |    |            |
-                 -------------------------- x  |------------|  = |------------|
-        algeb eq |J21         | J22       |    | ∆ algeb var|    | ∆ algeb eq |
-                 |            |           |    |            |    |            |
-        """
-
-        # returns only j22 if no states, returns J if states
-        if self.problem.get_states_number() == 0:
-            j22: sp.csc_matrix = self.problem.get_j22(x, dx, h)
-            return j22
-
-        j11_val: csc_matrix = self.problem.get_j11(x, dx, h)
-        j12_val: csc_matrix = self.problem.get_j12(x, dx, h)
-        j21_val: csc_matrix = self.problem.get_j21(x, dx, h)
-        j22_val: csc_matrix = self.problem.get_j22(x, dx, h)
-
-        I = sp.eye(m=self.problem.get_states_number(), n=self.problem.get_states_number())
-        j11: sp.csc_matrix = (I - h * j11_val).tocsc()
-        j12: sp.csc_matrix = - h * j12_val
-        j21: sp.csc_matrix = j21_val
-        j22: sp.csc_matrix = j22_val
-
-        J = pack_4_by_4_scipy(j11, j12, j21, j22)
-
-        return J
+        n_states: int = self.problem.get_states_number()
+        if self.problem.get_diff_var_number() and self.problem.supports_derivative_jacobian_partials():
+            bases: np.ndarray = self.problem.get_diff_var_base_indices()
+            orders: np.ndarray = self.problem.get_diff_var_orders()
+            chain: sp.csc_matrix = sp.csc_matrix(
+                (h ** (-orders.astype(float)), (np.arange(bases.size), bases)),
+                shape=(bases.size, self.problem.get_all_vars_number()))
+            blocks = self.problem.evaluate_jacobian_partials(x, dx)
+            return self._jacobian_assembler.assemble_jacobian_implicit_partials(
+                n_states, h, *blocks, chain)
+        else:
+            j11, j12, j21, j22 = self.problem.evaluate_jacobian_blocks(x, dx, h)
+            if n_states == 0:
+                return j22
+            else:
+                return self._jacobian_assembler.assemble_jacobian_implicit(n_states, h, j11, j12, j21, j22)
 
     def simulate(self):
         """

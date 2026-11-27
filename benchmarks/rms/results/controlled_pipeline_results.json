@@ -1,0 +1,320 @@
+{
+  "case": "Saved Christoph controlled case",
+  "file": "Grids_and_profiles/grids/IEEE_9_Christoph.gridcal",
+  "grid_sha256": "25ee784683bb85743e4f5b862e6895d51e878a0bf51d646ededc837352f57895",
+  "physics": "Same saved generator, governor, exciter and stabilizer equations and parameters; no frozen torque or field voltage",
+  "native_adapter": "Only add polar bus coordinate identities and physical P/Q terminal identities; initialize new coordinates from the same PF",
+  "solver": "Same unregularized dense generalized eigensolver with both left/right finite eigenvectors, participation factors and damping/frequency calculation",
+  "blas_threads": 1,
+  "cache": "One warm-up pair, then five alternating paired runs; imports and clean-cache JIT startup excluded",
+  "runs": [
+    {
+      "index": 0,
+      "warmup": true,
+      "timings": {
+        "dae": {
+          "coordinate_adapter_and_copy_s": 0.028006202999677043,
+          "problem_initialization_and_compilation_s": 0.15550937599982717,
+          "matrix_assembly_s": 0.13636068100095144,
+          "eigensolve_and_postprocess_s": 0.030793464999078424,
+          "ssa_s": 0.16715414600002987,
+          "load_s": 0.030484057000649045,
+          "model_setup_s": 0.010456701000293833,
+          "power_flow_s": 1.6017126610004198,
+          "pipeline_s": 1.9933231440008967
+        },
+        "multilinear": {
+          "coordinate_adapter_and_copy_s": 0.025992201999542885,
+          "problem_initialization_and_compilation_s": 0.10707076699873141,
+          "matrix_assembly_s": 0.03460574599921529,
+          "eigensolve_and_postprocess_s": 0.015590035000059288,
+          "ssa_s": 0.050195780999274575,
+          "load_s": 0.030484057000649045,
+          "model_setup_s": 0.010456701000293833,
+          "power_flow_s": 1.6017126610004198,
+          "pipeline_s": 1.8259121689989115
+        }
+      },
+      "metadata": {
+        "dae": {
+          "variables": 232,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209151136640003e-10
+        },
+        "multilinear": {
+          "variables": 190,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209184443330741e-10
+        }
+      },
+      "finite_eigenvalue_max_abs_error": 2.443535333693213e-07,
+      "shared_variable_initial_point_max_abs_error": 4.884981308350689e-15,
+      "runtime_parameter_max_abs_error": 2.0816681711721685e-17
+    },
+    {
+      "index": 1,
+      "warmup": false,
+      "timings": {
+        "multilinear": {
+          "coordinate_adapter_and_copy_s": 0.0281064039991179,
+          "problem_initialization_and_compilation_s": 0.10487496899986581,
+          "matrix_assembly_s": 0.029911706998973386,
+          "eigensolve_and_postprocess_s": 0.01444608899873856,
+          "ssa_s": 0.044357795997711946,
+          "load_s": 0.03087962800054811,
+          "model_setup_s": 0.011787591000029352,
+          "power_flow_s": 0.0072129800009861356,
+          "pipeline_s": 0.22721936799825926
+        },
+        "dae": {
+          "coordinate_adapter_and_copy_s": 0.18782989400096994,
+          "problem_initialization_and_compilation_s": 0.1382507420003094,
+          "matrix_assembly_s": 0.1332741630012606,
+          "eigensolve_and_postprocess_s": 0.036230933999831905,
+          "ssa_s": 0.1695050970010925,
+          "load_s": 0.03087962800054811,
+          "model_setup_s": 0.011787591000029352,
+          "power_flow_s": 0.0072129800009861356,
+          "pipeline_s": 0.5454659320039354
+        }
+      },
+      "metadata": {
+        "multilinear": {
+          "variables": 190,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209184443330741e-10
+        },
+        "dae": {
+          "variables": 232,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209151136640003e-10
+        }
+      },
+      "finite_eigenvalue_max_abs_error": 2.443535333693213e-07,
+      "shared_variable_initial_point_max_abs_error": 4.884981308350689e-15,
+      "runtime_parameter_max_abs_error": 2.0816681711721685e-17
+    },
+    {
+      "index": 2,
+      "warmup": false,
+      "timings": {
+        "dae": {
+          "coordinate_adapter_and_copy_s": 0.030628918000729755,
+          "problem_initialization_and_compilation_s": 0.13602231299955747,
+          "matrix_assembly_s": 0.14269566699840652,
+          "eigensolve_and_postprocess_s": 0.028023947001202032,
+          "ssa_s": 0.17071961399960855,
+          "load_s": 0.034624247999090585,
+          "model_setup_s": 0.012624990000404068,
+          "power_flow_s": 0.007064974000968505,
+          "pipeline_s": 0.39168505700035894
+        },
+        "multilinear": {
+          "coordinate_adapter_and_copy_s": 0.02885007599979872,
+          "problem_initialization_and_compilation_s": 0.10692765699968731,
+          "matrix_assembly_s": 0.028898327000206336,
+          "eigensolve_and_postprocess_s": 0.0149244499989436,
+          "ssa_s": 0.04382277699914994,
+          "load_s": 0.034624247999090585,
+          "model_setup_s": 0.012624990000404068,
+          "power_flow_s": 0.007064974000968505,
+          "pipeline_s": 0.23391472199909913
+        }
+      },
+      "metadata": {
+        "dae": {
+          "variables": 232,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209151136640003e-10
+        },
+        "multilinear": {
+          "variables": 190,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209184443330741e-10
+        }
+      },
+      "finite_eigenvalue_max_abs_error": 2.443535333693213e-07,
+      "shared_variable_initial_point_max_abs_error": 4.884981308350689e-15,
+      "runtime_parameter_max_abs_error": 2.0816681711721685e-17
+    },
+    {
+      "index": 3,
+      "warmup": false,
+      "timings": {
+        "multilinear": {
+          "coordinate_adapter_and_copy_s": 0.028356808001262834,
+          "problem_initialization_and_compilation_s": 0.14584153199939465,
+          "matrix_assembly_s": 0.037062909999804106,
+          "eigensolve_and_postprocess_s": 0.02466664299936383,
+          "ssa_s": 0.061729552999167936,
+          "load_s": 0.030252130000008037,
+          "model_setup_s": 0.012491614999817102,
+          "power_flow_s": 0.0069017909991089255,
+          "pipeline_s": 0.2855734289987595
+        },
+        "dae": {
+          "coordinate_adapter_and_copy_s": 0.03521032699973148,
+          "problem_initialization_and_compilation_s": 0.16619668800012732,
+          "matrix_assembly_s": 0.3047703089996503,
+          "eigensolve_and_postprocess_s": 0.026194185998974717,
+          "ssa_s": 0.330964494998625,
+          "load_s": 0.030252130000008037,
+          "model_setup_s": 0.012491614999817102,
+          "power_flow_s": 0.0069017909991089255,
+          "pipeline_s": 0.5820170459974179
+        }
+      },
+      "metadata": {
+        "multilinear": {
+          "variables": 190,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209184443330741e-10
+        },
+        "dae": {
+          "variables": 232,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209151136640003e-10
+        }
+      },
+      "finite_eigenvalue_max_abs_error": 2.443535333693213e-07,
+      "shared_variable_initial_point_max_abs_error": 4.884981308350689e-15,
+      "runtime_parameter_max_abs_error": 2.0816681711721685e-17
+    },
+    {
+      "index": 4,
+      "warmup": false,
+      "timings": {
+        "dae": {
+          "coordinate_adapter_and_copy_s": 0.03677187399989634,
+          "problem_initialization_and_compilation_s": 0.14691470000070694,
+          "matrix_assembly_s": 0.14316124399920227,
+          "eigensolve_and_postprocess_s": 0.02625367599830497,
+          "ssa_s": 0.16941491999750724,
+          "load_s": 0.027437226999609265,
+          "model_setup_s": 0.011195578999831923,
+          "power_flow_s": 0.007716611000432749,
+          "pipeline_s": 0.39945091099798447
+        },
+        "multilinear": {
+          "coordinate_adapter_and_copy_s": 0.025205907000781735,
+          "problem_initialization_and_compilation_s": 0.11512131400013459,
+          "matrix_assembly_s": 0.029957034999824828,
+          "eigensolve_and_postprocess_s": 0.0156790640012332,
+          "ssa_s": 0.04563609900105803,
+          "load_s": 0.027437226999609265,
+          "model_setup_s": 0.011195578999831923,
+          "power_flow_s": 0.007716611000432749,
+          "pipeline_s": 0.2323127370018483
+        }
+      },
+      "metadata": {
+        "dae": {
+          "variables": 232,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209151136640003e-10
+        },
+        "multilinear": {
+          "variables": 190,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209184443330741e-10
+        }
+      },
+      "finite_eigenvalue_max_abs_error": 2.443535333693213e-07,
+      "shared_variable_initial_point_max_abs_error": 4.884981308350689e-15,
+      "runtime_parameter_max_abs_error": 2.0816681711721685e-17
+    },
+    {
+      "index": 5,
+      "warmup": false,
+      "timings": {
+        "multilinear": {
+          "coordinate_adapter_and_copy_s": 0.03092672099955962,
+          "problem_initialization_and_compilation_s": 0.1198834690003423,
+          "matrix_assembly_s": 0.03078790999825287,
+          "eigensolve_and_postprocess_s": 0.015617704000760568,
+          "ssa_s": 0.04640561399901344,
+          "load_s": 0.03157733900116,
+          "model_setup_s": 0.013687611999557703,
+          "power_flow_s": 0.006842004999271012,
+          "pipeline_s": 0.24932275999890408
+        },
+        "dae": {
+          "coordinate_adapter_and_copy_s": 0.02977783599999384,
+          "problem_initialization_and_compilation_s": 0.15034836000086216,
+          "matrix_assembly_s": 0.18161879800027236,
+          "eigensolve_and_postprocess_s": 0.042864938999628066,
+          "ssa_s": 0.22448373699990043,
+          "load_s": 0.03157733900116,
+          "model_setup_s": 0.013687611999557703,
+          "power_flow_s": 0.006842004999271012,
+          "pipeline_s": 0.45671688900074514
+        }
+      },
+      "metadata": {
+        "multilinear": {
+          "variables": 190,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209184443330741e-10
+        },
+        "dae": {
+          "variables": 232,
+          "explicit_states": 0,
+          "derivative_variables": 31,
+          "finite_modes": 26,
+          "initial_residual_inf": 8.209151136640003e-10
+        }
+      },
+      "finite_eigenvalue_max_abs_error": 2.443535333693213e-07,
+      "shared_variable_initial_point_max_abs_error": 4.884981308350689e-15,
+      "runtime_parameter_max_abs_error": 2.0816681711721685e-17
+    }
+  ],
+  "buses": 6,
+  "generators": 1,
+  "medians": {
+    "dae": {
+      "coordinate_adapter_and_copy_s": 0.03521032699973148,
+      "problem_initialization_and_compilation_s": 0.14691470000070694,
+      "matrix_assembly_s": 0.14316124399920227,
+      "eigensolve_and_postprocess_s": 0.028023947001202032,
+      "ssa_s": 0.17071961399960855,
+      "load_s": 0.03087962800054811,
+      "model_setup_s": 0.012491614999817102,
+      "power_flow_s": 0.007064974000968505,
+      "pipeline_s": 0.45671688900074514
+    },
+    "multilinear": {
+      "coordinate_adapter_and_copy_s": 0.028356808001262834,
+      "problem_initialization_and_compilation_s": 0.11512131400013459,
+      "matrix_assembly_s": 0.029957034999824828,
+      "eigensolve_and_postprocess_s": 0.015617704000760568,
+      "ssa_s": 0.04563609900105803,
+      "load_s": 0.03087962800054811,
+      "model_setup_s": 0.012491614999817102,
+      "power_flow_s": 0.007064974000968505,
+      "pipeline_s": 0.23391472199909913
+    }
+  }
+}
