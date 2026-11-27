@@ -149,6 +149,17 @@ class RmsProblemTemplate(ABC):
     def get_E_matrix(self, x:Vec, dx:Vec):
         raise NotImplementedError("get_E_matrix")
 
+    def get_small_signal_matrices(self, x: Vec, dx: Vec) -> tuple[sp.csc_matrix | np.ndarray, sp.csc_matrix | np.ndarray]:
+        """Return descriptor E and static A at the same operating point.
+
+        :param x: State and algebraic values.
+        :param dx: Derivative input values.
+        :return: Descriptor and static matrices.
+        """
+        descriptor: sp.csc_matrix | np.ndarray = self.get_E_matrix(x, dx)
+        static: sp.csc_matrix | np.ndarray = self.get_static_state_matrix(x, dx)
+        return descriptor, static
+
     def get_static_state_matrix(self, x: Vec, dx: Vec):
         raise NotImplementedError("get_static_state_matrix")
 

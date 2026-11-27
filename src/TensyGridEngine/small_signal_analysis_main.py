@@ -30,6 +30,7 @@ from VeraGridEngine.basic_structures import Logger
 from VeraGridEngine.IO.veragrid.pack_unpack import parse_veragrid_data
 from VeraGridEngine.IO.veragrid.zip_interface import get_frames_from_zip
 from VeraGridEngine.Utils.Symbolic.templates_common_functions import set_rms_model
+from VeraGridEngine.Utils.Symbolic.block_multilinearization import multilinearize_block
 
 
 DEFAULT_GRID = "IEEE_9_Christoph.gridcal"
@@ -172,8 +173,26 @@ def set_models(grid) -> None:
             vge.initialize_bus_phasor_rms(bus, vf=grid.var_factory)
 
     for igen, gen in enumerate(grid.generators):
-        if not gen.active or not gen.rms_model.empty():
+        if not gen.active:
             continue
+        elif not gen.rms_model.empty():
+            # Older saved generators used voltage squares directly. Preserve
+            # their parameters and interfaces while lifting repeated factors
+            # into distinct variables with exact equality constraints.
+            # Limit this migration to the built-in rectangular generator family;
+            # custom saved models can have different continuous formulations.
+            legacy_magnitude: bool = any(
+                var.name.startswith("Vm_calc")
+                for block in gen.rms_model.get_all_blocks() for var in block.algebraic_vars
+            )
+            if legacy_magnitude:
+                model = multilinearize_block(gen.rms_model, grid.var_factory)
+                set_rms_model(device=gen, model=model, var_factory=grid.var_factory)
+            else:
+                pass
+            continue
+        else:
+            pass
         model = vge.get_complete_generator_template_phasor(grid.var_factory, name=f"Gen{igen}").block
 
         # 1. Base frequency

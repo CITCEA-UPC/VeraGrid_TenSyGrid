@@ -835,7 +835,9 @@ class RmsProblemMultilinear(RmsProblemPhasor):
                     param_by_uid=param_by_uid,
                 )
                 if monom_tuple is None:
-                    continue
+                    raise ValueError(f"Equation is not multilinear and cannot be represented by S/Phi: {eq}")
+                else:
+                    pass
 
                 col_idx = monom_to_idx.get(monom_tuple)
                 if col_idx is None:
@@ -926,6 +928,21 @@ class RmsProblemMultilinear(RmsProblemPhasor):
             idx = uid_to_idx.get(s.uid)
             if idx is None:
                 return None, gain
+
+            # Distinct auxiliaries must be retained for repeated physical values.
+            # Overwriting a weight here would silently turn x*x into x.
+            if idx in sparse_weights:
+                raise ValueError(
+                    f"Repeated factor {s.name}: use distinct auxiliary variables constrained equal "
+                    "to preserve multilinearity."
+                )
+            else:
+                pass
+            second_derivative: Expr = f_reduced.diff(s).diff(s).simplify()
+            if not isinstance(second_derivative, Const) or second_derivative.value != 0:
+                raise ValueError(f"Non-affine factor in multilinear extraction: {f_reduced}")
+            else:
+                pass
 
             b_expr = f_reduced.diff(s).subs({s: Const(0)}).simplify()
             a_expr = f_reduced.subs({s: Const(0)}).simplify()
@@ -1388,6 +1405,20 @@ class RmsProblemMultilinear(RmsProblemPhasor):
             return E_sparse, A_sparse, EABC_sparse
 
         return E_sparse.toarray(), A_sparse.toarray(), EABC_sparse.toarray()
+
+    def get_small_signal_matrices(self, x: np.ndarray, dx: np.ndarray) -> tuple[sparse.csc_matrix, sparse.csc_matrix]:
+        """Build E and A together using one sparse multilinear Jacobian.
+
+        :param x: State and algebraic operating point.
+        :param dx: Derivative inputs (steady-state linearization uses zeros).
+        :return: Descriptor E and static A in CSC format.
+        """
+        # Share symbolic extraction and monomial differentiation between E and A.
+        descriptor: sparse.csc_matrix
+        static: sparse.csc_matrix
+        full: sparse.csc_matrix
+        descriptor, static, full = self.linearize_multilinear(x=x, sparse_output=True)
+        return descriptor, static
 
     def get_E_matrix(self, x: np.ndarray, dx: np.ndarray):
         E, _, _ = self.linearize_multilinear(x=np.asarray(x, dtype=float))

@@ -299,9 +299,8 @@ def run_dense_small_signal_stability(problem: RmsProblemTemplate,
         A_bal += sp.eye(A_bal.shape[0]) * 1e-10
         eig_results = list(la.eig(A_bal, left=True, right=True))
     else:
-        E_raw = problem.get_E_matrix(x, dx)
+        E_raw, A_raw = problem.get_small_signal_matrices(x, dx)
         E_matrix = E_raw.toarray() if sp.issparse(E_raw) else np.asarray(E_raw, dtype=float)
-        A_raw = problem.get_static_state_matrix(x, dx)
         A_dense = A_raw.toarray() if sp.issparse(A_raw) else np.asarray(A_raw, dtype=float)
         A_dense += np.eye(A_dense.shape[0]) * 1e-7
         A_orig = A_dense.copy()
@@ -353,7 +352,11 @@ def run_sparse_small_signal_stability(problem: RmsProblemTemplate,
     """
 
     t0: float = time.perf_counter()
-    A_static = problem.get_static_state_matrix(x, dx)
+    if problem.get_diff_var_number():
+        E_raw, A_static = problem.get_small_signal_matrices(x, dx)
+    else:
+        E_raw = None
+        A_static = problem.get_static_state_matrix(x, dx)
     J_aug = A_static.tocsc() if sp.issparse(A_static) else sp.csc_matrix(np.asarray(A_static, dtype=float))
     reference_indices: tuple[int, int] | None = problem.get_small_signal_reference_indices()
     if reference_indices is not None:
@@ -465,7 +468,6 @@ def run_sparse_small_signal_stability(problem: RmsProblemTemplate,
             raise RuntimeError(f"Sparse standard eigensolver failed with all sigma candidates: {last_error}")
     else:
         # Sparse generalized shift-invert using custom LinearOperator.
-        E_raw = problem.get_E_matrix(x, dx)
         E = E_raw.tocsc() if sp.issparse(E_raw) else sp.csc_matrix(E_raw)
         # Keep sign convention consistent with dense path:
         # dense solves la.eig(A_dense, -E_matrix, ...)
