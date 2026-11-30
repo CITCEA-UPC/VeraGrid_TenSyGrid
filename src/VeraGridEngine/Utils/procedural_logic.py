@@ -3366,6 +3366,22 @@ class ValveStateLogic(ProceduralLogicBase):
         )
 
 
+def carrier_half_interval_index(shifted_phase: float) -> int:
+    """Select a carrier half-period robustly at floating-point clock boundaries.
+
+    :param shifted_phase: Carrier phase shifted so extrema are multiples of pi.
+    :return: Half-period containing the phase, with near-integer clocks snapped.
+    """
+    position: float = shifted_phase / np.pi
+    nearest: int = round(position)
+    tolerance: float = 4.0 * np.finfo(np.float64).eps * max(1.0, abs(position))
+    if abs(position - nearest) <= tolerance:
+        result: int = nearest
+    else:
+        result = int(math.floor(position))
+    return result
+
+
 class ThreePhaseCarrierPwmLogic(ProceduralLogicBase):
     """
     Regularly sampled three-phase carrier PWM logic.
@@ -3550,7 +3566,7 @@ class ThreePhaseCarrierPwmLogic(ProceduralLogicBase):
 
             half_period = self._get_half_period(params)
             shifted_phase = omega_sw * sample_time + carrier_phase + 0.5 * np.pi
-            interval_index = int(math.floor(shifted_phase / np.pi))
+            interval_index = carrier_half_interval_index(shifted_phase)
             interval_start_time = (float(interval_index) * np.pi - carrier_phase - 0.5 * np.pi) / omega_sw
             interval_end_time = interval_start_time + half_period
 
@@ -3740,10 +3756,9 @@ class ThreePhaseCarrierPwmLogic(ProceduralLogicBase):
         :return: None.
         """
         tol: float = 1.0e-12
-        # ``x`` intentionally belongs to the previous accepted state, but gate
-        # scheduling belongs to the boundary currently being prepared.  Using
-        # the previous accepted time here delays every forced PWM transition to
-        # the following solver step and defeats exact event alignment.
+        # The supplied boundary time owns the gate transition. EMT interval
+        # preparation defers this call until that endpoint has been accepted;
+        # startup and standalone callers may still update gates immediately.
         sample_time: float = float(t)
         omega_sw_now: float = float(params[self.omega_sw_idx])
         transition_idx: int = 0
@@ -3782,7 +3797,7 @@ class ThreePhaseCarrierPwmLogic(ProceduralLogicBase):
         :return: Remapped PWM logic.
         """
         name_mapping: Dict[str, str] = _build_name_mapping(var_mapping)
-        return ThreePhaseCarrierPwmLogic(
+        return type(self)(
             mod_a_var_name=name_mapping.get(self.mod_a_var_name, self.mod_a_var_name),
             mod_b_var_name=name_mapping.get(self.mod_b_var_name, self.mod_b_var_name),
             mod_c_var_name=name_mapping.get(self.mod_c_var_name, self.mod_c_var_name),
@@ -3793,6 +3808,91 @@ class ThreePhaseCarrierPwmLogic(ProceduralLogicBase):
             carrier_phase_var_name=name_mapping.get(self.carrier_phase_var_name, self.carrier_phase_var_name),
             name=self.name,
         )
+
+
+def scheduled_pwm_gate_update(gate: float | Vec, edge: float | Vec, boundary: float,
+                              direction: float, boundary_gate: float | Vec) -> float | Vec:
+    """Multilinear gate map; event indicators are known scheduler inputs.
+
+    ``direction`` is one on a rising carrier. ``boundary_gate`` also handles
+    saturated references and initial/mid-ramp starts without zero-width pulses.
+    """
+    return ((1.0 - boundary) * ((1.0 - edge) * gate + edge * (1.0 - direction))
+            + boundary * boundary_gate)
+
+
+class ScheduledMultilinearPwmLogic(ThreePhaseCarrierPwmLogic):
+    """Analytic carrier edges followed by a multilinear discrete gate map.
+
+    The inherited event calendar chooses the earliest pending edge/boundary.
+    There is no integrated carrier, tick counter or Boolean unknown in Newton.
+    Runtime retention, codec binding and one-sided EMT endpoint handling use
+    the same contract as native PWM. The event selector remains piecewise.
+    """
+
+    __slots__ = ("carrier_rising", "edge_event_count", "boundary_event_count")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.carrier_rising = 1.0
+        self.edge_event_count = 0
+        self.boundary_event_count = 0
+
+    def _compute_phase_schedule(self, sample_time: float, interval_start_time: float,
+                                interval_end_time: float, carrier_rising: bool,
+                                modulation_value: float) -> Tuple[float, float, float]:
+        modulation = float(np.clip(modulation_value, -1.0, 1.0))
+        if modulation <= -1.0 + 1e-12:
+            return 0.0, np.nan, 0.0
+        if modulation >= 1.0 - 1e-12:
+            return 1.0, np.nan, 1.0
+        direction = float(carrier_rising)
+        edge = interval_start_time + .5 * (interval_end_time - interval_start_time) * (
+            1.0 + (2.0 * direction - 1.0) * modulation)
+        passed = float(sample_time >= edge - 1e-12)
+        gate = direction + passed - 2.0 * direction * passed
+        return gate, np.nan if passed else edge, 1.0 - direction
+
+    def _rebuild_interval_schedule(self, sample_time: float, x: Vec, params: Vec) -> None:
+        old_gate = self.current_gate.copy()
+        old_direction = self.carrier_rising
+        normal_boundary = (self.initialized and self.interval_end_time is not None
+                           and abs(sample_time - self.interval_end_time) <= 1e-12
+                           and self.last_omega_sw is not None
+                           and abs(float(params[self.omega_sw_idx]) - self.last_omega_sw) <= 1e-12)
+        if normal_boundary:
+            # Accepted macro times can sit a few ulps before the exact calendar
+            # boundary. Advance from the scheduled time, otherwise the clock
+            # lookup can select the old half-cycle and process R twice.
+            sample_time = float(self.interval_end_time)
+        super()._rebuild_interval_schedule(sample_time, x, params)
+        _, rising = self._get_interval_descriptor(sample_time, params)
+        if normal_boundary:
+            # b+ = b XOR R, with R=1 at an accepted half-cycle boundary.
+            self.carrier_rising = old_direction + 1.0 - 2.0 * old_direction
+            self.boundary_event_count += 1
+        else:
+            # Initial phase/frequency changes can start in the middle of a ramp.
+            self.carrier_rising = float(rising)
+        boundary_gate = self.current_gate.copy()
+        self.current_gate[:] = scheduled_pwm_gate_update(
+            old_gate, 0.0, 1.0, old_direction, boundary_gate)
+
+    def update(self, t: float, x: Vec, params: Vec) -> None:
+        frequency_changed = (self.last_omega_sw is None
+                             or abs(float(params[self.omega_sw_idx]) - self.last_omega_sw) > 1e-12)
+        if (not self.initialized or frequency_changed
+                or (self.interval_end_time is not None and t >= self.interval_end_time - 1e-12)):
+            self._rebuild_interval_schedule(float(t), x, params)
+            self.initialized = True
+        else:
+            edges = np.asarray(np.isfinite(self.pending_transition_time)
+                               & (t >= self.pending_transition_time - 1e-12), dtype=float)
+            self.current_gate[:] = scheduled_pwm_gate_update(
+                self.current_gate, edges, 0.0, self.carrier_rising, self.current_gate)
+            self.pending_transition_time[edges == 1.0] = np.nan
+            self.edge_event_count += int(np.sum(edges))
+        self._write_gate_modes(params)
 
 
 class ThreePhaseCarrierSampledModulationLogic(ProceduralLogicBase):
@@ -3942,7 +4042,7 @@ class ThreePhaseCarrierSampledModulationLogic(ProceduralLogicBase):
             else:
                 carrier_phase = 0.0
             shifted_phase = omega_sw * sample_time + carrier_phase + 0.5 * np.pi
-            interval_index = int(math.floor(shifted_phase / np.pi))
+            interval_index = carrier_half_interval_index(shifted_phase)
             interval_start_time = (float(interval_index) * np.pi - carrier_phase - 0.5 * np.pi) / omega_sw
             return float(interval_start_time + self._get_half_period(params))
 
@@ -4737,6 +4837,8 @@ class BlockProceduralLogicUpdater(BoundaryUpdateWrapper):
         "_output_parameter_indices",
         "_compiled_plan",
         "_expression_mode",
+        "_preparing_interval",
+        "_pwm_pending_commit",
     ]
 
     def __init__(self,
@@ -4761,6 +4863,8 @@ class BlockProceduralLogicUpdater(BoundaryUpdateWrapper):
         self.runtime_session: ManufacturerNativeRuntimeSessionProtocol | None = runtime_session
         self.model_mode: int | None = model_mode
         self.runtime_initialized: bool = False
+        self._preparing_interval: bool = False
+        self._pwm_pending_commit: bool = False
         self._output_parameter_indices: set[int] = set()
         if self.runtime_session is not None:
             if self.model_mode is None:
@@ -4864,6 +4968,8 @@ class BlockProceduralLogicUpdater(BoundaryUpdateWrapper):
         :return: None.
         """
         self.runtime_initialized = False
+        self._preparing_interval = False
+        self._pwm_pending_commit = False
 
         if self._compiled_plan is not None:
             # All retained state belongs to the fixed-size kernel memory; the
@@ -4874,6 +4980,33 @@ class BlockProceduralLogicUpdater(BoundaryUpdateWrapper):
             for logic in self.logic_entries:
                 logic.bind(self.problem, self._expression_mode)
             self._refresh_output_parameter_indices()
+
+    def prepare_interval(self, t: float, x: Vec, params: Vec) -> None:
+        """Prepare an interval without advancing its retained PWM gates.
+
+        :param t: Target endpoint of the continuous interval.
+        :param x: Previous accepted continuous solution.
+        :param params: Mutable runtime parameter vector.
+        :return: None.
+        """
+        self._preparing_interval = True
+        try:
+            self.update(t, x, params)
+        finally:
+            self._preparing_interval = False
+        self._pwm_pending_commit = True
+
+    def resolve_step(self, accepted: bool, params: Vec) -> None:
+        """Discard a rejected PWM preparation without consuming any edge.
+
+        :param accepted: Whether the continuous solve was accepted.
+        :param params: Runtime parameters, unchanged on rejection.
+        :return: None.
+        """
+        if not accepted:
+            self._pwm_pending_commit = False
+        else:
+            pass
 
     def update(self, t: float, x: Vec, params: Vec) -> None:
         """
@@ -4895,6 +5028,10 @@ class BlockProceduralLogicUpdater(BoundaryUpdateWrapper):
             logic: ProceduralLogicBase
             for logic in self.logic_entries:
                 if isinstance(logic, ManufacturerNativeControllerLogic):
+                    pass
+                elif self._preparing_interval and isinstance(logic, ThreePhaseCarrierPwmLogic):
+                    # The incoming interval retains the old gates. Only an
+                    # accepted endpoint may consume edges or sample modulation.
                     pass
                 else:
                     # Repeated calls at one timestamp can contain a newer nonlinear
@@ -4975,13 +5112,25 @@ class BlockProceduralLogicUpdater(BoundaryUpdateWrapper):
             return min(candidates)
 
     def commit_boundary(self, t: float, x: Vec, params: Vec) -> None:
-        """Commit due manufacturer controllers after an accepted network step.
+        """Commit PWM gates and native samples after an accepted network step.
 
         :param t: Accepted solver boundary.
         :param x: Accepted network state.
         :param params: Mutable runtime parameter vector.
         :return: None.
         """
+        # PWM updates use the accepted endpoint state, not a previous state
+        # labelled with a future timestamp. Rejection leaves the scheduler intact.
+        if self._pwm_pending_commit:
+            pwm_logic: ProceduralLogicBase
+            for pwm_logic in self.logic_entries:
+                if isinstance(pwm_logic, ThreePhaseCarrierPwmLogic):
+                    pwm_logic.update(t, x, params)
+                else:
+                    pass
+            self._pwm_pending_commit = False
+        else:
+            pass
         if self.runtime_session is not None:
             self.runtime_session.commit_boundary(t, x, params)
         else:
@@ -5147,6 +5296,9 @@ def procedural_logic_entry_to_dict(entry: ProceduralLogicBase) -> ProceduralLogi
         })
         return data
     elif isinstance(entry, ThreePhaseCarrierPwmLogic):
+        if isinstance(entry, ScheduledMultilinearPwmLogic):
+            # Preserve the PWM port contract and opt in to the discrete map.
+            data['multilinear_gate_updates'] = True
         data.update({
             "mod_a_var_name": entry.mod_a_var_name,
             "mod_b_var_name": entry.mod_b_var_name,
@@ -5442,7 +5594,11 @@ def _three_phase_carrier_pwm_logic_from_dict(data: ProceduralLogicData) -> Three
     :param data: Serialized logic dictionary.
     :return: Three-phase carrier PWM procedural logic entry.
     """
-    return ThreePhaseCarrierPwmLogic(
+    multilinear_updates = data.get('multilinear_gate_updates', False)
+    if not isinstance(multilinear_updates, bool):
+        raise TypeError('multilinear_gate_updates must be Boolean')
+    logic_class = ScheduledMultilinearPwmLogic if multilinear_updates else ThreePhaseCarrierPwmLogic
+    return logic_class(
         mod_a_var_name=str(data["mod_a_var_name"]),
         mod_b_var_name=str(data["mod_b_var_name"]),
         mod_c_var_name=str(data["mod_c_var_name"]),

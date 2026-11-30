@@ -66,12 +66,19 @@ def network_specs() -> tuple[NetworkSpec, ...]:
 
 
 def case_trial_budget(name: str) -> int | float:
-    """Alternate budgets across the 50 ordered cases: 25 unlimited, 25 at 20."""
+    """Split the 60 public cases evenly between unlimited and 20 trials."""
     for network_index, spec in enumerate(network_specs()):
+        if name == f'basic_switching_{spec.name}_01':
+            return math.inf if network_index % 2 else 20
         for variant in range(1, 6):
             if name == f"basic_{spec.name}_{variant:02d}":
                 return math.inf if (network_index + variant) % 2 else 20
     return 20
+
+
+def is_switching_case(name: str) -> bool:
+    """Identify serialized exercises with fixed controls and network-action permissions."""
+    return name.startswith(('basic_switching_', 'switching_'))
 
 
 def basic_evaluator() -> RmsTunerEvaluator:
@@ -83,6 +90,7 @@ def basic_evaluator() -> RmsTunerEvaluator:
     return RmsTunerEvaluator(
         control_ranges=dict(Kp=(-1000.0, 300.0), Kp_icl=(0.001, 5.0), Ki_icl=(1.0, 500.0),
                             Kp_pol=(0.01, 1.0), Ki_pol=(0.01, 5.0),
+                            Kp_vac=(0.01, 1.0), Ki_vac=(0.01, 5.0),
                             Kp_pll=(0.001, 0.5), Ki_pll=(0.01, 1.0),
                             Kdp=(0.001, 1.0), Kdq=(0.001, 1.0),
                             tau_P=(0.001, 1.0), tau_Q=(0.001, 1.0)),
@@ -211,16 +219,17 @@ def initialize_grid(grid: MultiCircuit) -> TunableGrid:
     )
     evaluator: RmsTunerEvaluator = basic_evaluator()
     ranges: dict[str, tuple[float, float]] = dict(evaluator.control_ranges)
+    network_only = is_switching_case(grid.name)
     if any('Basic dynamic' in generator.rms_model.name for generator in grid.generators):
         ranges.pop('Kp')
     else:
         pass
-    controller_only = grid.name.startswith("basic_") and grid.name.endswith("_02")
+    controller_only = not network_only and grid.name.startswith("basic_") and grid.name.endswith("_02")
     actions: BasicActionCatalog = BasicActionCatalog(grid)
     snapshot: TunableGrid = TunableGrid(
         problem=driver.problem,
-        tunable_parameters=build_rms_tunables(grid, ranges),
-        dispatch_options=() if controller_only else actions.dispatch,
+        tunable_parameters=() if network_only else build_rms_tunables(grid, ranges),
+        dispatch_options=() if controller_only or network_only else actions.dispatch,
         openable_lines=() if controller_only else actions.openable,
         closable_lines=() if controller_only else actions.closable,
         line_candidates=() if controller_only else actions.lines,
@@ -241,23 +250,36 @@ def reference_tuning(grid: TunableGrid, gain: float = -400.0) -> RmsTuning:
     :return: Controller gains and any required outage-restoration closing.
     """
     values: dict[str, float] = dict(Kp=gain, Kp_icl=0.5, Ki_icl=5.0,
-                                   Kp_pol=0.2, Ki_pol=0.2, Kp_pll=0.05, Ki_pll=0.1,
+                                   Kp_pol=0.2, Ki_pol=0.2, Kp_pll=0.05, Ki_pll=0.1, Kp_vac=0.2, Ki_vac=0.2,
                                    Kdp=0.05, Kdq=0.05, tau_P=0.01, tau_Q=0.01)
     if grid.problem.grid.name.startswith('basic_six_bus_'):
         values['Kp_icl'] = 3.0
     else:
         pass
     restoration: tuple = tuple(option for option in grid.closable_lines
-                                if option.name.startswith('Restore outage:'))
+                                if option.name.startswith(('Restore outage:', 'Switching relief:')))
     return RmsTuning(parameters={parameter: values[parameter.name] for parameter in grid.tunable_parameters},
                      close_lines=restoration)
 
 
-def case_files() -> tuple[Path, ...]:
+LIMITED_CASE_STEMS = (
+    'basic_lynn5_01', 'basic_lynn5_02', 'basic_lynn5_03',
+    'basic_lynn5_04', 'basic_lynn5_05', 'basic_switching_lynn5_01',
+    'basic_six_bus_01', 'basic_six_bus_02', 'basic_six_bus_03', 'basic_six_bus_04',
+)
+
+
+def case_files(selection: str = 'all') -> tuple[Path, ...]:
     """Find the bundled challenge grids in reproducible order.
 
-    :return: Serialized unstable grids, one file per TunableGrid case.
+    :param selection: All 60 basic cases, or the ten smallest in limited.
+    :return: Serialized controller and network-action grids, one per case.
     """
     directory: Path = Path(__file__).with_name('testgrids')
-    return tuple(directory / f'basic_{spec.name}_{variant + 1:02d}.veragrid'
-                 for spec in network_specs() for variant in range(5))
+    if selection == 'limited':
+        return tuple(directory / f'{name}.veragrid' for name in LIMITED_CASE_STEMS)
+    if selection != 'all':
+        raise ValueError("Case selection must be 'all' or 'limited'")
+    return (tuple(directory / f'basic_{spec.name}_{variant + 1:02d}.veragrid'
+                  for spec in network_specs() for variant in range(5))
+            + tuple(directory / f'basic_switching_{spec.name}_01.veragrid' for spec in network_specs()))
