@@ -1,0 +1,113 @@
+{
+  "case": "Christoph: 6 buses, full generator/governor/exciter/PSS",
+  "disturbance": "First load active power +1% at 0.05 s",
+  "solver": "Backward Euler, h=0.001 s, tolerance=1e-8, max_iter=30, noise disabled",
+  "runs": [
+    {
+      "warmup": true,
+      "timings": {
+        "dae": {
+          "construction_s": 0.13044200199874467,
+          "simulation_s": 0.28166582499761716,
+          "total_s": 0.41210782699636184,
+          "rhs": 951,
+          "jacobian": 451
+        },
+        "multilinear": {
+          "construction_s": 0.1113340940028138,
+          "simulation_s": 0.33675668299838435,
+          "total_s": 0.44809077700119815,
+          "rhs": 951,
+          "jacobian": 451
+        }
+      },
+      "max_abs_trajectory_difference": 9.947598300641403e-14,
+      "max_trajectory_change": 0.0016919272396368826
+    },
+    {
+      "warmup": false,
+      "timings": {
+        "multilinear": {
+          "construction_s": 0.10550353800135781,
+          "simulation_s": 0.33700514399970416,
+          "total_s": 0.44250868200106197,
+          "rhs": 951,
+          "jacobian": 451
+        },
+        "dae": {
+          "construction_s": 0.14182099800018477,
+          "simulation_s": 0.30979081300029065,
+          "total_s": 0.4516118110004754,
+          "rhs": 951,
+          "jacobian": 451
+        }
+      },
+      "max_abs_trajectory_difference": 9.947598300641403e-14,
+      "max_trajectory_change": 0.0016919272396368826
+    },
+    {
+      "warmup": false,
+      "timings": {
+        "dae": {
+          "construction_s": 0.1670459529996151,
+          "simulation_s": 0.31623650700203143,
+          "total_s": 0.48328246000164654,
+          "rhs": 951,
+          "jacobian": 451
+        },
+        "multilinear": {
+          "construction_s": 0.1040256699998281,
+          "simulation_s": 0.29332347699892125,
+          "total_s": 0.39734914699874935,
+          "rhs": 951,
+          "jacobian": 451
+        }
+      },
+      "max_abs_trajectory_difference": 9.947598300641403e-14,
+      "max_trajectory_change": 0.0016919272396368826
+    },
+    {
+      "warmup": false,
+      "timings": {
+        "multilinear": {
+          "construction_s": 0.1067414919998555,
+          "simulation_s": 0.31848088599872426,
+          "total_s": 0.42522237799857976,
+          "rhs": 951,
+          "jacobian": 451
+        },
+        "dae": {
+          "construction_s": 0.13328951799849165,
+          "simulation_s": 0.2861219020014687,
+          "total_s": 0.41941141999996034,
+          "rhs": 951,
+          "jacobian": 451
+        }
+      },
+      "max_abs_trajectory_difference": 9.947598300641403e-14,
+      "max_trajectory_change": 0.0016919272396368826
+    }
+  ],
+  "load_parameter_before_after": [
+    -0.0125,
+    -0.012625
+  ],
+  "variables": 190,
+  "derivative_inputs": 31,
+  "medians": {
+    "dae": {
+      "construction_s": 0.14182099800018477,
+      "simulation_s": 0.30979081300029065,
+      "total_s": 0.4516118110004754,
+      "rhs": 951.0,
+      "jacobian": 451.0
+    },
+    "multilinear": {
+      "construction_s": 0.10550353800135781,
+      "simulation_s": 0.31848088599872426,
+      "total_s": 0.42522237799857976,
+      "rhs": 951.0,
+      "jacobian": 451.0
+    }
+  }
+}

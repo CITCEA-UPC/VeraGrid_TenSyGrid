@@ -5,14 +5,14 @@
 
 from __future__ import annotations
 
-from VeraGridEngine.Simulations.Rms.numerical.implicit_jacobian_assembler import ImplicitJacobianAssembler
+from VeraGridEngine.Simulations.Rms.jacobian_assembler import JacobianAssembler
 
 import numpy as np
 from scipy import sparse
 
 from VeraGridEngine.Simulations.EMT.problems.emt_problem_dae import EmtProblemDae
 from VeraGridEngine.Simulations.Rms.problems.rms_problem_multilinear import (
-    RmsProblemMultilinear,
+    RmsProblemMultilinear, MultilinearJacobianPlan, MultilinearJacobianBlocks,
 )
 from VeraGridEngine.enumerations import DynamicIntegrationMethod
 from VeraGridEngine.Utils.Symbolic.symbolic import BinOp, Const, Func, Func2, UnOp, Var, get_expr_factors
@@ -23,8 +23,8 @@ class EmtProblemMultilinear(EmtProblemDae):
     EMT DAE problem with multilinear-oriented utilities.
 
     This class keeps the regular EMT symbolic assembly from ``EmtProblemDae``
-    and adds the same sparse multilinear matrix extraction helpers used by
-    ``RmsProblemMultilinear``. The EMT-specific part is parameter substitution:
+    and shares cached raw S/Phi evaluation, numerical Jacobian plans and
+    descriptor layouts with ``RmsProblemMultilinear``. The EMT-specific part is parameter substitution:
     EMT runtime and constant values are stored in ``_event_params_values`` and
     ``_constant_params_values``.
     """
@@ -38,6 +38,13 @@ class EmtProblemMultilinear(EmtProblemDae):
         "_ml_uid_to_basis_idx",
         "_ml_uid_to_idx_full",
         "_multilinear_fallback_reason",
+        "_ml_runtime_parameters",
+        "_ml_runtime_basis",
+        "_ml_runtime_residual",
+        "_ml_runtime_jacobian",
+        "_ml_runtime_blocks",
+        "_ml_jacobian_plan",
+        "_ml_descriptor_plan",
     )
 
     def __init__(self, *args, **kwargs) -> None:
@@ -51,6 +58,40 @@ class EmtProblemMultilinear(EmtProblemDae):
         self._ml_uid_to_basis_idx: dict[int, int] | None = None
         self._ml_uid_to_idx_full: dict[int, int] | None = None
         self._multilinear_fallback_reason: str | None = None
+        self._ml_runtime_parameters: np.ndarray | None = None
+        self._invalidate_multilinear_runtime()
+
+    def _invalidate_multilinear_runtime(self) -> None:
+        """Invalidate numerical buffers after coefficient or equation changes."""
+        self._ml_runtime_basis = None
+        self._ml_runtime_residual = None
+        self._ml_runtime_jacobian = None
+        self._ml_runtime_blocks = None
+        self._ml_jacobian_plan = None
+        self._ml_descriptor_plan = None
+
+    def _prepare_runtime_basis(self, x: np.ndarray, dx: np.ndarray) -> np.ndarray:
+        """Prepare raw DAE inputs with EMT's boundary parameter storage."""
+        if getattr(self.options, "explicit", False):
+            raise ValueError("Input-aware explicit EMT exports use their dedicated evaluator")
+        self.build_multilinear_matrices()
+        n_variables = len(self._state_vars) + len(self._algebraic_vars)
+        if x.shape != (n_variables,) or dx.shape != (len(self._diff_vars),):
+            raise ValueError("EMT multilinear evaluation requires ordered one-dimensional x and dx vectors")
+        basis = np.concatenate((x, dx))
+        if self._ml_runtime_basis is None or not np.array_equal(basis, self._ml_runtime_basis):
+            self._ml_runtime_basis = basis
+            self._ml_runtime_residual = None
+            self._ml_runtime_jacobian = None
+        return self._ml_runtime_basis
+
+    # Raw evaluation and buffer layouts are identical to RMS. EMT solvers retain
+    # ownership of their discrete residuals, boundary updates and history terms.
+    evaluate_equations = RmsProblemMultilinear.evaluate_equations
+    evaluate_rhs = RmsProblemMultilinear.evaluate_rhs
+    evaluate_jacobian_partials = RmsProblemMultilinear.evaluate_jacobian_partials
+    _prepare_descriptor_matrices = RmsProblemMultilinear._prepare_descriptor_matrices
+    get_small_signal_matrices = RmsProblemMultilinear.get_small_signal_matrices
 
     def _ensure_multilinear_index_cache(self) -> None:
         """Build and cache multilinear index maps reused across methods."""
@@ -68,15 +109,31 @@ class EmtProblemMultilinear(EmtProblemDae):
         self._ml_uid_to_basis_idx = {v.uid: i for i, v in enumerate(all_basis_vars)}
         self._ml_uid_to_idx_full = dict(self._ml_uid_to_basis_idx)
 
-    def build_multilinear_matrices(self) -> tuple[sparse.csc_matrix, sparse.csr_matrix]:
+    def build_multilinear_matrices(self, force_rebuild: bool = False, *,
+                                   parameter_values: np.ndarray | None = None
+                                   ) -> tuple[sparse.csc_matrix, sparse.csr_matrix]:
         """
         Build ``(S, Phi)`` multilinear matrices from the EMT problem equations.
 
         ``S`` encodes monomial structure as ``variables x monomials`` and
         ``Phi`` encodes equation coefficients as ``equations x monomials``.
+        Equation structure is fixed; use force_rebuild after equation/literal edits.
+        Numeric parameter changes refresh the cached coefficients automatically.
+        parameter_values, when supplied, contains runtime then constant parameters
+        for this evaluation and does not modify the problem's boundary values.
         """
         if getattr(self.options, "explicit", False):
             return self.build_multilinear_matrices_fast()
+        current = (np.concatenate((self._event_params_values, self._constant_params_values))
+                   if parameter_values is None else np.asarray(parameter_values, dtype=float))
+        n_runtime = len(self._variable_parameters)
+        if current.shape != (n_runtime + len(self._constant_parameters),):
+            raise ValueError("EMT multilinear parameter vector must contain runtime then constant values")
+        if (not force_rebuild and self.S is not None and self.Phi is not None
+                and np.array_equal(current, getattr(self, "_ml_runtime_parameters", None))):
+            return self.S, self.Phi
+        if force_rebuild:
+            self._ml_all_vars_sa = None
         self._ensure_multilinear_index_cache()
         all_eqs = list(self._state_eqs) + list(self._algebraic_eqs)
         all_vars = self._ml_all_basis_vars
@@ -85,12 +142,12 @@ class EmtProblemMultilinear(EmtProblemDae):
         param_by_uid: dict[int, float] = {}
         subs_map: dict = {}
 
-        for p, val in zip(self._variable_parameters, self._event_params_values):
+        for p, val in zip(self._variable_parameters, current[:n_runtime]):
             value = float(val)
             param_by_uid[p.uid] = value
             subs_map[p] = Const(value)
 
-        for p, val in zip(self._constant_parameters, self._constant_params_values):
+        for p, val in zip(self._constant_parameters, current[n_runtime:]):
             value = float(val)
             param_by_uid[p.uid] = value
             subs_map[p] = Const(value)
@@ -182,6 +239,8 @@ class EmtProblemMultilinear(EmtProblemDae):
         Phi = sparse.csr_matrix((p_val, (p_row, p_col)), shape=(n_eq, n_mon))
         self.S = S
         self.Phi = Phi
+        self._ml_runtime_parameters = current.copy()
+        self._invalidate_multilinear_runtime()
         return S, Phi
 
     def build_multilinear_matrices_fast(
@@ -311,6 +370,8 @@ class EmtProblemMultilinear(EmtProblemDae):
         )
         if not symbolic_inputs:
             self.S, self.Phi = S, Phi
+            self._ml_runtime_parameters = None
+            self._invalidate_multilinear_runtime()
         return S, Phi
 
     def linearize_matrices(self) -> tuple[sparse.csr_matrix, sparse.csc_matrix]:
@@ -360,8 +421,12 @@ class EmtProblemMultilinear(EmtProblemDae):
             p_val.append(1.0)
 
         diff_to_state_alg = sparse.csc_matrix((p_val, (p_row, p_col)), shape=(n_diff, n_state_alg), dtype=float)
-        # Reuse the RMS assembler's checked CSC pattern and compiled BDF fill.
-        assembler = ImplicitJacobianAssembler()
+        # Keep derivative structure while coefficients follow the integration rule.
+        assembler = JacobianAssembler()
+        plan = MultilinearJacobianPlan(S, Phi)
+        blocks_cache = None
+        source = (S, Phi)
+
 
         def _alpha(h: float) -> float:
             method = self.options.integration_method
@@ -428,18 +493,32 @@ class EmtProblemMultilinear(EmtProblemDae):
                 history2=history2,
             )
 
-            dvarphi_dz = self._compute_jacobian_sparse_from_S(S, basis)
-            residual_jac = (Phi @ dvarphi_dz.T).tocsc()
+            nonlocal plan, blocks_cache, source
+            # Floquet callers supply the parameters at each trajectory boundary.
+            # Re-extraction occurs only when their numeric values actually change.
+            try:
+                current_S, current_Phi = self.build_multilinear_matrices(parameter_values=params)
+            except ValueError as exc:
+                if default_jacobian_evaluator is None:
+                    raise
+                self._multilinear_fallback_reason = str(exc)
+                return default_jacobian_evaluator(
+                    states=states, params=params, history=history,
+                    d_history=d_history, h=h, history2=history2)
+            if current_S is not source[0] or current_Phi is not source[1]:
+                source = (current_S, current_Phi)
+                plan = MultilinearJacobianPlan(current_S, current_Phi)
+                blocks_cache = None
+            residual_jac = plan.update(source[0], basis)
+            if blocks_cache is None:
+                blocks_cache = MultilinearJacobianBlocks(residual_jac, n_states, n_state_alg)
+            blocks_cache.update(residual_jac)
             alpha = _alpha(step)
-            jac_state_alg = residual_jac[:, :n_state_alg]
-            jac_diff = residual_jac[:, n_state_alg:]
-            jac = jac_state_alg + alpha * (jac_diff @ diff_to_state_alg)
-            jac = jac.tocsc()
+            j11, j12, j21, j22 = assembler.project_derivative_partials(
+                n_states, *blocks_cache.blocks, diff_to_state_alg,
+                derivative_scale=alpha, fixed_patterns=True)
             return assembler.assemble_jacobian_bdf(
-                n_states, alpha,
-                jac[:n_states, :n_states].tocsc(), jac[:n_states, n_states:].tocsc(),
-                jac[n_states:, :n_states].tocsc(), jac[n_states:, n_states:].tocsc(),
-            )
+                n_states, alpha, j11, j12, j21, j22)
 
         return multilinear_jacobian
 

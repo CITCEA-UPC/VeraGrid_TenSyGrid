@@ -9,6 +9,7 @@ if __name__ == "__main__":
 
 import matplotlib.pyplot as plt
 import numpy as np
+from VeraGridEngine.enumerations import EmtSolverTypes
 
 from TensyGridEngine.emt.emt_explicit_converter_demo.utils.gfl_ode_time_inputs import (
     build_gfl_ode_problem,
@@ -48,6 +49,7 @@ def main() -> None:
         simulation_time=0.06,
     )
     S, phi = problem.build_multilinear_matrices()
+    problem.options.solver_type = EmtSolverTypes.ExplicitEuler
     result = problem.simulate()
     if not result.initialized or not result.converged:
         raise RuntimeError("Standalone GFL simulation failed")

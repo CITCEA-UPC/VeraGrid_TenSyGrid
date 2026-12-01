@@ -101,7 +101,9 @@ def extract(*, replacement_B=0.1, first_gfl_power_scale=1.0,
         raise ValueError("Bus-voltage replacement needs all 27 charged modes")
 
     z_count = len(dynamic) + 27
-    reference_modes = {n + m + i: z_count + i for i in range(len(reference_vars))}
+    # Extra symbolic inputs follow states, algebraics, and derivative basis rows.
+    reference_start = S.shape[0] - len(reference_vars)
+    reference_modes = {reference_start + i: z_count + i for i in range(len(reference_vars))}
     z_index = {int(index): position for position, index in enumerate(dynamic)}
     x_poly = [{} for _ in range(n)]
     for index in dynamic:

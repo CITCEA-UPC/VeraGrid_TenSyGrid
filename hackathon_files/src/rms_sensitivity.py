@@ -15,15 +15,15 @@ if TYPE_CHECKING:
 def build_parameterized_state_matrix(grid: TunableGrid) -> dict:
     """Snapshot symbolic fx/fy/gx/gy, editable symbols and fixed-point bindings.
 
-    Supports semi-explicit DAEs. Underscore keys are evaluation/cache details.
+    Supports semi-explicit and descriptor DAEs at zero state derivatives.
     """
     model = {}
     from .rms_tuning import TunableGrid, _parameter_indices
     if not isinstance(grid, TunableGrid):
         raise TypeError('Expected a TunableGrid with an editable parameter catalog')
     problem = grid.problem
-    if problem.get_diff_var_number():
-        raise NotImplementedError('Parameterized reduction currently requires a semi-explicit DAE; descriptor sensitivities need both A(p) and E(p)')
+    differential_variables = tuple(getattr(problem, '_diff_vars', ()))
+    model['descriptor'] = bool(differential_variables)
     model['parameters'] = tuple(grid.tunable_parameters)
     indices = _parameter_indices(problem)
     if any((p.runtime_key not in indices for p in model['parameters'])):
@@ -41,6 +41,7 @@ def build_parameterized_state_matrix(grid: TunableGrid) -> dict:
     substitutions = {v: Const(float(model['operating_point'][problem._uid2idx_vars[v.uid]])) for v in model['state_variables'] + model['algebraic_variables']}
     for variables, values in ((problem._variable_parameters, problem._variable_parameters_values), (problem._constant_parameters, problem._constant_params)):
         substitutions.update({v: Const(float(value)) for v, value in zip(variables, values) if v.uid not in editable_uids})
+    substitutions.update({variable: Const(0) for variable in differential_variables})
     f, g = (list(problem._state_eqs), list(problem._algebraic_eqs))
 
     def symbolic_jacobian(equations, variables):
@@ -52,8 +53,25 @@ def build_parameterized_state_matrix(grid: TunableGrid) -> dict:
         result.flags.writeable = False
         return result
     model['symbolic_blocks'] = MappingProxyType({'fx': symbolic_jacobian(f, model['state_variables']), 'fy': symbolic_jacobian(f, model['algebraic_variables']), 'gx': symbolic_jacobian(g, model['state_variables']), 'gy': symbolic_jacobian(g, model['algebraic_variables'])})
+    if model['descriptor']:
+        variables = model['state_variables'] + model['algebraic_variables']
+        columns = {variable.uid: index for index, variable in enumerate(variables)}
+        mass = np.full((len(f) + len(g), len(variables)), Const(0), dtype=object)
+        for index in range(ns):
+            mass[index, index] = Const(1)
+        differential_jacobian = symbolic_jacobian(f + g, differential_variables)
+        for j, variable in enumerate(differential_variables):
+            if variable.base_var.uid in columns:
+                column = columns[variable.base_var.uid]
+                for row in range(len(mass)):
+                    mass[row, column] = (mass[row, column] - differential_jacobian[row, j]).simplify()
+        mass.flags.writeable = False
+        model['symbolic_mass_matrix'] = mass
     model['_residual'] = tuple((eq.subs(substitutions).simplify() for eq in f + g))
-    for expression in [*model['_residual'], *(e for block in model['symbolic_blocks'].values() for e in block.flat)]:
+    blocks = list(model['symbolic_blocks'].values())
+    if model['descriptor']:
+        blocks.append(model['symbolic_mass_matrix'])
+    for expression in [*model['_residual'], *(e for block in blocks for e in block.flat)]:
         if any((v.uid not in editable_uids for v in expression.get_vars())):
             raise ValueError('Unbound symbol remains after freezing the operating point')
     model['_derivatives'] = {}
@@ -72,10 +90,12 @@ def symbolic_state_matrices(model):
     blocks = model['symbolic_blocks']
     matrix = np.block([[blocks['fx'], blocks['fy']],
                        [blocks['gx'], blocks['gy']]])
-    mass = np.empty(matrix.shape, dtype=object)
-    mass.fill(Const(0))
-    for index in range(len(model['state_variables'])):
-        mass[index, index] = Const(1)
+    if model['descriptor']:
+        mass = model['symbolic_mass_matrix']
+    else:
+        mass = np.full(matrix.shape, Const(0), dtype=object)
+        for index in range(len(model['state_variables'])):
+            mass[index, index] = Const(1)
     matrix.flags.writeable = False
     mass.flags.writeable = False
     return dict(
@@ -114,12 +134,28 @@ def equilibrium_residual(model, values: Mapping[TunableParameter, float] | None=
         return float('inf')
     return float(np.max(np.abs(residual), initial=0))
 
-def _prepare(model, values, require_equilibrium, equilibrium_tolerance):
+def evaluate_state_matrices(model, values=None, *, require_equilibrium=True, equilibrium_tolerance=1e-6):
+    """Evaluate the unreduced numerical pencil at the frozen operating point."""
+    bindings = _checked_bindings(model, values, require_equilibrium, equilibrium_tolerance)
+    matrices = symbolic_state_matrices(model)
+    return {name: _readonly(matrix) for name, matrix in _evaluate_blocks(
+        {name: matrices[name] for name in ('state_matrix', 'mass_matrix')}, bindings
+    ).items()}
+
+
+def _checked_bindings(model, values, require_equilibrium, equilibrium_tolerance):
     if not np.isfinite(equilibrium_tolerance) or equilibrium_tolerance < 0:
         raise ValueError('equilibrium_tolerance must be finite and nonnegative')
     bindings = _bindings(model, values)
     if require_equilibrium and equilibrium_residual(model, values) > equilibrium_tolerance:
         raise ValueError('The frozen operating point is not an equilibrium for these parameters; reinitialize the grid or explicitly set require_equilibrium=False for a local Jacobian')
+    return bindings
+
+
+def _prepare(model, values, require_equilibrium, equilibrium_tolerance):
+    if model['descriptor']:
+        raise NotImplementedError('Analytic sensitivities for descriptor pencils are not implemented')
+    bindings = _checked_bindings(model, values, require_equilibrium, equilibrium_tolerance)
     blocks = _evaluate_blocks(model['symbolic_blocks'], bindings)
     constrained_row = None
     if blocks['gy'].shape[0] == 0:
@@ -144,7 +180,10 @@ def _prepare(model, values, require_equilibrium, equilibrium_tolerance):
     return (bindings, blocks, solver, coupling, constrained_row)
 
 def evaluate_state_matrix(model, values=None, *, require_equilibrium=True, equilibrium_tolerance=1e-06):
-    """Evaluate A(p)=fx-fy solve(gy,gx); unspecified controls retain defaults."""
+    """Evaluate reduced A(p) for semi-explicit models or unreduced A(p) for descriptor models."""
+    if model['descriptor']:
+        return evaluate_state_matrices(model, values, require_equilibrium=require_equilibrium,
+                                       equilibrium_tolerance=equilibrium_tolerance)['state_matrix']
     _, b, _, coupling, _ = _prepare(model, values, require_equilibrium, equilibrium_tolerance)
     return _readonly(b['fx'] - b['fy'] @ coupling)
 

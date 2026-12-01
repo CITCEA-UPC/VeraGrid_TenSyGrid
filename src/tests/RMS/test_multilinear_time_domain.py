@@ -359,3 +359,68 @@ def test_descriptor_buffers_match_independent_projection(implicit: bool, order: 
     problem._variable_parameters_values[0] = 0.
     problem.get_small_signal_matrices(np.array([.2, .6]), np.zeros(order))
     assert problem._ml_descriptor_plan is not cached_plan
+
+
+@pytest.mark.parametrize('implicit', [False, True])
+@pytest.mark.parametrize('order', [1, 2])
+def test_backward_euler_reuses_derivative_projection(implicit, order, monkeypatch):
+    """Retain maps across h/value changes, revalidate after parameter rebuilds."""
+    import VeraGridEngine.Simulations.Rms.jacobian_assembler as assembly
+    problem = PreparedMultilinearProblem(implicit, order)
+    solver = BackEulerImplicitIntegration(problem, 0., .1, .01, 12)
+    solver._timings = dict(jacobian_blocks_time=0.)
+    original = assembly._csc_pattern_is_canonical
+    checks = []
+
+    def checked(*args):
+        checks.append(1)
+        return original(*args)
+
+    monkeypatch.setattr(assembly, '_csc_pattern_is_canonical', checked)
+    chain_object = None
+    for iteration, h in enumerate((.07, .03, .03, .02)):
+        if iteration == 3:
+            problem._constant_params[0] = 1.2
+        x = np.array([.8, .7 if iteration % 2 == 0 else 0.])
+        dx = np.arange(1, order + 1, dtype=float) * .2
+        count_before = len(checks)
+        actual = solver._jacobian_implicit(x, dx, h).toarray()
+        chain = solver._jacobian_assembler._derivative_chain_cache[0]
+        if chain_object is None:
+            chain_object = chain
+        assert chain is chain_object
+        np.testing.assert_allclose(chain.toarray(),
+                                   np.column_stack((h ** (-np.arange(1, order + 1, dtype=float)),
+                                                    np.zeros(order))))
+        if iteration in (1, 2):
+            assert len(checks) == count_before
+        else:
+            assert len(checks) > count_before
+        j11, j12, j13, j21, j22, j23 = problem.evaluate_jacobian_partials(x, dx)
+        projected = sparse.bmat([[j11, j12], [j21, j22]], format='csc')
+        projected = projected + sparse.vstack((j13, j23), format='csc') @ chain
+        expected = projected.toarray()
+        if not implicit:
+            expected[0] *= -h
+            expected[0, 0] += 1.
+        np.testing.assert_allclose(actual, expected)
+
+
+def test_derivative_chain_cache_uses_solver_coefficients():
+    """Reuse arbitrary coefficients and rebuild reordered derivative mappings."""
+    from VeraGridEngine.Simulations.Rms.jacobian_assembler import JacobianAssembler
+    assembler = JacobianAssembler()
+    bases = np.array([2, 0, 2])
+    coefficients = np.array([3., 5., 7.])
+    chain = assembler.get_derivative_chain(bases, coefficients, 3)
+    np.testing.assert_array_equal(chain.toarray(), [[0., 0., 3.], [5., 0., 0.], [0., 0., 7.]])
+    coefficients[:] = [11., 13., 17.]
+    assert assembler.get_derivative_chain(bases, coefficients, 3) is chain
+    np.testing.assert_array_equal(chain.toarray(), [[0., 0., 11.], [13., 0., 0.], [0., 0., 17.]])
+    bases[:] = [0, 2, 0]
+    changed = assembler.get_derivative_chain(bases, coefficients, 3)
+    assert changed is not chain
+    np.testing.assert_array_equal(changed.toarray(), [[11., 0., 0.], [0., 0., 13.], [17., 0., 0.]])
+    resized = assembler.get_derivative_chain(bases, coefficients, 4)
+    assert resized is not changed
+    assert resized.shape == (3, 4)

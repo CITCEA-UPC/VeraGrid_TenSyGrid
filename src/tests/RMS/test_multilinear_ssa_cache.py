@@ -94,3 +94,30 @@ def test_small_signal_driver_selects_multilinear_ssa_initialization() -> None:
     driver.run()
     assert driver.results.eigenvalues.size == 26
     assert np.all(np.isfinite(driver.results.eigenvalues))
+
+
+def test_rhs_reuses_workspaces_and_detects_in_place_updates() -> None:
+    """Reuse private workspaces while keeping returned residual snapshots owned."""
+    problem = PolynomialProblem()
+    x, dx = np.array([.4, .7]), np.empty(0)
+    original = problem.evaluate_equations(x, dx)
+    saved = original.copy()
+    plan = problem._ml_rhs_plan
+    basis = problem._ml_runtime_basis
+    monomials, residual = plan.monomials, plan.residual
+    # Mutating a returned result must not corrupt the cached equations.
+    original[:] = 999.
+    np.testing.assert_allclose(problem.evaluate_equations(x, dx), saved)
+    x[:] = [.8, .2]
+    updated = problem.evaluate_equations(x, dx)
+    np.testing.assert_allclose(updated, [-1.6, -.2])
+    assert problem._ml_rhs_plan is plan
+    assert problem._ml_runtime_basis is basis
+    assert plan.monomials is monomials and plan.residual is residual
+    np.testing.assert_allclose(saved, [-.8, 1.7])
+    # Boundary parameter changes must rebuild even at an unchanged candidate.
+    problem._variable_parameters_values[0] = 4.
+    problem._constant_params[0] = 5.
+    np.testing.assert_allclose(problem.evaluate_equations(x, dx), [-3.2, .2])
+    assert problem._ml_rhs_plan is not plan
+    np.testing.assert_allclose(updated, [-1.6, -.2])

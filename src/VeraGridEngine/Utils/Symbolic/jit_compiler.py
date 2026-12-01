@@ -1560,6 +1560,8 @@ class SymbolicToPythonVisitor:
         if op == 'atan':
             return f"np.arctan({arg})"
 
+        if op == "rand":
+            return "np.random.rand()"
         return f"np.{op}({arg})"
 
     def visit_func2(self, node: Func2, _precedence: int) -> str:

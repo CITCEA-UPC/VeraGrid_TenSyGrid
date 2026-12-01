@@ -1,0 +1,93 @@
+{
+  "configuration": {
+    "case": "IEEE39, ten complete machine/governor/AVR/PSS models",
+    "end_s": 0.5,
+    "step_s": 0.001,
+    "tolerance": 1e-08,
+    "disturbance": "+1% first-load active power at .05 s",
+    "warmup_runs": 1,
+    "measured_runs": 3,
+    "blas_threads": 1
+  },
+  "medians": {
+    "scalar": {
+      "preparation_s": 11.023713022001175,
+      "rhs_s": 6.3208510000549725e-06,
+      "fused_rhs_s": 6.3208510000549725e-06,
+      "simulation_s": 0.45866199000010965
+    },
+    "fullvec": {
+      "preparation_s": 17.6778235449965,
+      "rhs_s": 0.0001628975299972808,
+      "fused_rhs_s": 0.0001324290509983257,
+      "simulation_s": 1.0790772280015517
+    },
+    "ml": {
+      "preparation_s": 1.2123277240025345,
+      "rhs_s": 3.159214900006191e-05,
+      "fused_rhs_s": 3.159214900006191e-05,
+      "simulation_s": 2.0379474789988308
+    }
+  },
+  "checks": {
+    "scalar": {
+      "shared_variables": 1766,
+      "trajectory_max_abs_error": 1.3449859073699777e-09
+    },
+    "fullvec": {
+      "shared_variables": 1766,
+      "trajectory_max_abs_error": 1.3449859281866594e-09
+    }
+  },
+  "fixture_sha256": "4360e84ac945bbf13860f68a5180d429cc30203f369995838a503419aa01142a",
+  "backends": {
+    "scalar": {
+      "engine": "/home/pablo/Desktop/eroots/VeraGrid/src/VeraGridEngine/api.py",
+      "head": "7ec7fd3455afa2bf6272c9bd338683543fd51d4e",
+      "source_sha256": {
+        "numerical/back_euler_fx.py": "29a41eafecb6a8c84b2290c8de2b0c971cbd2d86cae88a6f8fe84be26567e8ed",
+        "problems/rms_problem_template.py": "1bbcb9aa925e6ba8054397e404bbaa467413f319811ed7130c5d372d2b3e1928",
+        "problems/rms_problem_dae_numba_comp.py": "5d71127252646d509aa0e42f61e413d679d5270f9f6d30d46c74a6435b350f3f"
+      },
+      "relevant_worktree_status": "",
+      "compatibility": "Both upstream variants seed equivalent P/Q/polar adapters and redirect a source cache path omitted by their constructors. FullVec additionally owns the unchanged bus-coordinate equations on connected device models, because its category assembly excludes bus-owned equations. Upstream sources untouched.",
+      "integration_policy": "Upstream shared Newton with native API dispatch for scalar/fullvec; local optimized Backward Euler for ML. Same h/tolerance/event; solver reuse differs."
+    },
+    "fullvec": {
+      "engine": "/home/pablo/Desktop/eroots/VeraGrid/src/VeraGridEngine/api.py",
+      "head": "7ec7fd3455afa2bf6272c9bd338683543fd51d4e",
+      "source_sha256": {
+        "numerical/back_euler_fx.py": "29a41eafecb6a8c84b2290c8de2b0c971cbd2d86cae88a6f8fe84be26567e8ed",
+        "problems/rms_problem_template.py": "1bbcb9aa925e6ba8054397e404bbaa467413f319811ed7130c5d372d2b3e1928",
+        "problems/rms_problem_dae_full_vectorized_numba_comp.py": "5452b062f514ec5370bcf09801b954388a821f4f9db6a3543ac8f9b49bc7bd64"
+      },
+      "relevant_worktree_status": "M  src/VeraGridEngine/Simulations/Rms/problems/rms_problem_dae_full_vectorized_numba_comp.py\n",
+      "compatibility": "Both upstream variants seed equivalent P/Q/polar adapters and redirect a source cache path omitted by their constructors. FullVec additionally owns the unchanged bus-coordinate equations on connected device models, because its category assembly excludes bus-owned equations. Upstream sources untouched.",
+      "integration_policy": "Upstream shared Newton with native API dispatch for scalar/fullvec; local optimized Backward Euler for ML. Same h/tolerance/event; solver reuse differs."
+    },
+    "ml": {
+      "engine": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/api.py",
+      "head": "da8ad7d042ea7e1e7f459a0c83bf9ce539f558a6",
+      "source_sha256": {
+        "numerical/back_euler_fx.py": "7a73153a6083438889dfe2c39a9228641006a54b515e8d771029c450c8eccb0d",
+        "problems/rms_problem_template.py": "e73427736a76734b4899dc48a34d0ba5f2ac8c9a6422ec5b8241246827763b29",
+        "problems/rms_problem_multilinear.py": "982d0967f56bbb6cfecfd661a59c0ff77c42fa54ea418f0664bd691b07c2cc37"
+      },
+      "relevant_worktree_status": " M src/VeraGridEngine/Simulations/Rms/numerical/back_euler_fx.py\n M src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py\n M src/VeraGridEngine/Simulations/Rms/problems/rms_problem_template.py\n",
+      "compatibility": "Both upstream variants seed equivalent P/Q/polar adapters and redirect a source cache path omitted by their constructors. FullVec additionally owns the unchanged bus-coordinate equations on connected device models, because its category assembly excludes bus-owned equations. Upstream sources untouched.",
+      "integration_policy": "Upstream shared Newton with native API dispatch for scalar/fullvec; local optimized Backward Euler for ML. Same h/tolerance/event; solver reuse differs."
+    }
+  },
+  "rhs_reference_max_abs_error": {
+    "scalar": 0.0,
+    "fullvec": 1.1102230246251565e-15,
+    "ml": 1.7053025658242404e-13
+  },
+  "notes": [
+    "RHS calls vary candidates; parameters stay fixed, so ML cannot return the same cached residual.",
+    "FullVec fused RHS uses its native implicit API; with zero explicit state rows it equals the raw RHS.",
+    "Upstream solvers use chord/factorization reuse; local ML solver uses fresh Newton corrections.",
+    "FullVec retains the same coordinate equations on device owners because its category assembly omits bus-owned equations.",
+    "Source paths refer to actual local checkouts, including any pre-existing changes; upstream engine sources were not edited."
+  ]
+}

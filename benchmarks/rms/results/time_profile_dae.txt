@@ -1,0 +1,71 @@
+         117668 function calls (116717 primitive calls) in 0.376 seconds
+
+   Ordered by: cumulative time
+   List reduced from 97 to 65 due to restriction <65>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.019    0.019    0.376    0.376 back_euler_fx.py:163(simulate)
+4306/3355    0.009    0.000    0.231    0.000 profile_time_simulation.py:37(timed)
+      951    0.001    0.000    0.139    0.000 back_euler_fx.py:102(_rhs_implicit)
+      951    0.001    0.000    0.135    0.000 rms_problem_template.py:176(evaluate_rhs)
+      952    0.001    0.000    0.131    0.000 rms_problem_dae.py:3194(rhs_algebraic)
+      952    0.130    0.000    0.131    0.000 rhs_algeb_afb2098cc97f19b6.py:6(rhs_algeb)
+      451    0.001    0.000    0.095    0.000 initialization_rms.py:151(solve_rms_newton_correction)
+      451    0.000    0.000    0.093    0.000 sparse_lu_selection.py:133(solve_sparse_system_once)
+      451    0.004    0.000    0.093    0.000 linsolve.py:134(spsolve)
+      451    0.083    0.000    0.083    0.000 {built-in method scipy.sparse.linalg._dsolve._superlu.gssv}
+      451    0.001    0.000    0.069    0.000 back_euler_fx.py:123(_jacobian_implicit)
+      451    0.000    0.000    0.068    0.000 rms_problem_template.py:189(evaluate_jacobian_blocks)
+      451    0.000    0.000    0.066    0.000 rms_problem_dae.py:3232(get_j22)
+      451    0.000    0.000    0.066    0.000 jit_compiler.py:293(__call__)
+      451    0.065    0.000    0.065    0.000 j22_filler_128c979d56264981.py:6(j22_filler)
+     2804    0.002    0.000    0.012    0.000 fromnumeric.py:2588(all)
+     2804    0.003    0.000    0.010    0.000 fromnumeric.py:89(_wrapreduction_any_all)
+      501    0.001    0.000    0.010    0.000 rms_problem_dae.py:2459(update_variable_params)
+     4207    0.009    0.000    0.009    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+      950    0.001    0.000    0.009    0.000 rms_problem_dae.py:3178(get_dx)
+      501    0.001    0.000    0.008    0.000 rms_problem_dae.py:2409(def_event_params_fn)
+      950    0.001    0.000    0.008    0.000 jit_compiler.py:371(__call__)
+      952    0.004    0.000    0.007    0.000 _linalg.py:2622(norm)
+     1002    0.001    0.000    0.007    0.000 jit_compiler.py:340(__call__)
+      950    0.007    0.000    0.007    0.000 derivative_fn_2b96d55f24649223.py:6(derivative_fn)
+     1002    0.006    0.000    0.006    0.000 event_params_fn_036ebc3be479f140.py:6(event_params_fn)
+      952    0.001    0.000    0.003    0.000 {method 'max' of 'numpy.ndarray' objects}
+      952    0.000    0.000    0.002    0.000 _methods.py:41(_amax)
+      451    0.000    0.000    0.002    0.000 fromnumeric.py:3051(max)
+     2906    0.002    0.000    0.002    0.000 {built-in method numpy.zeros}
+      451    0.001    0.000    0.002    0.000 fromnumeric.py:69(_wrapreduction)
+    10466    0.002    0.000    0.002    0.000 {method 'get' of 'dict' objects}
+      902    0.000    0.000    0.002    0.000 _sparse.py:10(issparse)
+      902    0.000    0.000    0.001    0.000 {built-in method builtins.isinstance}
+     2005    0.001    0.000    0.001    0.000 {method 'copy' of 'numpy.ndarray' objects}
+      501    0.001    0.000    0.001    0.000 rms_problem_dae.py:2567(update)
+     8614    0.001    0.000    0.001    0.000 {built-in method time.perf_counter}
+     1353    0.001    0.000    0.001    0.000 _sputils.py:558(is_pydata_spmatrix)
+     7510    0.001    0.000    0.001    0.000 {built-in method time.time}
+      500    0.001    0.000    0.001    0.000 rms_problem_dae.py:1928(get_next_forced_event_time)
+     5259    0.001    0.000    0.001    0.000 {method 'items' of 'dict' objects}
+      903    0.000    0.000    0.001    0.000 <frozen abc>:117(__instancecheck__)
+      902    0.000    0.000    0.001    0.000 _sputils.py:566(convert_pydata_sparse_to_scipy)
+     4306    0.001    0.000    0.001    0.000 {method 'setdefault' of 'dict' objects}
+     4306    0.001    0.000    0.001    0.000 {method 'append' of 'list' objects}
+      451    0.000    0.000    0.001    0.000 _compressed.py:1063(sum_duplicates)
+     5315    0.001    0.000    0.001    0.000 {built-in method builtins.len}
+      903    0.001    0.000    0.001    0.000 {built-in method _abc._abc_instancecheck}
+      451    0.000    0.000    0.001    0.000 _base.py:268(_asfptype)
+      451    0.000    0.000    0.001    0.000 _base.py:365(nnz)
+      500    0.000    0.000    0.001    0.000 rms_problem_template.py:390(report_progress2)
+     2304    0.001    0.000    0.001    0.000 {built-in method builtins.getattr}
+      451    0.000    0.000    0.000    0.000 _compressed.py:1034(has_canonical_format)
+      951    0.000    0.000    0.000    0.000 rms_problem_dae.py:3121(advance_fmu_me_devices)
+      902    0.000    0.000    0.000    0.000 {method 'astype' of 'numpy.ndarray' objects}
+     2804    0.000    0.000    0.000    0.000 fromnumeric.py:2583(_all_dispatcher)
+      500    0.000    0.000    0.000    0.000 rms_problem_dae.py:163(_get_next_forced_mode_event_time)
+      451    0.000    0.000    0.000    0.000 {method 'ravel' of 'numpy.ndarray' objects}
+     2805    0.000    0.000    0.000    0.000 rms_problem_dae.py:3015(get_states_number)
+      902    0.000    0.000    0.000    0.000 {built-in method builtins.hasattr}
+      501    0.000    0.000    0.000    0.000 rms_problem_dae.py:2339(_update_dynamic_mode_defaults)
+      951    0.000    0.000    0.000    0.000 rms_problem_dae.py:3151(prepare_fmu_me_state_event_retry)
+      451    0.000    0.000    0.000    0.000 _compressed.py:118(_getnnz)
+      501    0.000    0.000    0.000    0.000 rms_problem_dae.py:2222(_apply_scheduled_mode_events)
+        1    0.000    0.000    0.000    0.000 initialization_rms.py:236(project_initial_algebraic_state)

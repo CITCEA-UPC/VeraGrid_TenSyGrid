@@ -7,6 +7,7 @@ which exercises the established block-based GFM/GFL EMT models.
 from __future__ import annotations
 
 import numpy as np
+from numba import njit
 from typing import Mapping
 
 from VeraGridEngine.Devices.Dynamic.var_factory import VarFactory
@@ -119,7 +120,7 @@ def build_gfl_ode_problem(*, multilinear: bool = True, p0: float = 0.0,
     }
 
     options = EmtOptions(
-        time_step=1.0e-5,
+        time_step=1.0e-6,
         simulation_time=simulation_time,
         explicit=True,
         solver_type=EmtSolverTypes.Automatic,
@@ -159,3 +160,12 @@ def runtime_input_traces(problem: EmtModelProblem, time: np.ndarray,
                 problem.uid2idx_event_params[variable.uid]
             ]
     return traces
+
+
+@njit(cache=True)
+def seed_runtime_inputs(seed: int) -> None:
+    """Seed the Numba random generator used by compiled prescribed inputs.
+
+    :param seed: Seed for repeatable random-voltage experiments.
+    """
+    np.random.seed(seed)

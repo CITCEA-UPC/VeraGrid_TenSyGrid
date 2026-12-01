@@ -44,7 +44,7 @@ from VeraGridEngine.enumerations import EmtSolverTypes
 
 
 def main(*, event_time=0.05, end_time=0.2, power_step=0.10,
-         step=5e-5, solver_type="Symbolic", output_dir=None):
+         step=1e-7, solver_type="ExplicitEuler", output_dir=None):
     if not 0 < event_time < end_time or step <= 0 or power_step == 0:
         raise ValueError("Require 0 < event_time < end_time, positive step, nonzero event")
     if not np.isclose(round(event_time / step) * step, event_time, atol=1e-12):
@@ -167,19 +167,20 @@ def main(*, event_time=0.05, end_time=0.2, power_step=0.10,
                         converter_active_power=active_power, event_time=event_time,
                         power_step=power_step, native_step=step)
     fig, axes = plt.subplots(3, 1, figsize=(11, 9), sharex=True, constrained_layout=True)
+    plot_samples = slice(None, None, max(1, len(time) // 10000))
     for j, bus in enumerate((1, 2, 5)):
-        axes[0].plot(time, voltage_rms[:, j], label=f"bus {bus}")
+        axes[0].plot(time[plot_samples], voltage_rms[plot_samples, j], label=f"bus {bus}")
     for j, generator in enumerate(("gen 1", "gen 2")):
-        axes[1].plot(time, current_rms[:, j], label=generator)
-        axes[2].plot(time, active_power[:, j], label=f"{generator} measured")
-    axes[2].step(time, nominal_power * scale_trace,
+        axes[1].plot(time[plot_samples], current_rms[plot_samples, j], label=generator)
+        axes[2].plot(time[plot_samples], active_power[plot_samples, j], label=f"{generator} measured")
+    axes[2].step(time[plot_samples], nominal_power * scale_trace[plot_samples],
                  where="post", ls="--", label="gen 1 reference")
     for axis, ylabel in zip(axes, ("Voltage RMS (pu)", "GFL current RMS (pu)",
                                     "Generated active power (pu)")):
         axis.axvline(event_time, color="black", ls="--", lw=1)
         axis.set_ylabel(ylabel)
         axis.grid(alpha=0.25)
-        axis.legend(loc="best")
+        axis.legend(loc="upper right")
     axes[-1].set_xlabel("Time (s)")
     fig.suptitle("Modified IEEE-9 EMT: native .simulate() with GFL power event")
     fig.savefig(plot_path, dpi=180)
@@ -197,8 +198,8 @@ if __name__ == "__main__":
     parser.add_argument("--event-time", type=float, default=0.05)
     parser.add_argument("--end-time", type=float, default=0.2)
     parser.add_argument("--power-step", type=float, default=0.10)
-    parser.add_argument("--step", type=float, default=5e-5)
+    parser.add_argument("--step", type=float, default=1e-7)
     parser.add_argument("--solver-type", choices=[member.name for member in EmtSolverTypes],
-                        default="Symbolic")
+                        default="ExplicitEuler")
     parser.add_argument("--output-dir", type=Path)
     main(**vars(parser.parse_args()))

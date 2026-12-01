@@ -141,6 +141,84 @@ def _multilinear_monomials_csc_numba(data: np.ndarray, indices: np.ndarray,
     return monomials
 
 
+@njit(cache=True, fastmath=False)
+def _multilinear_parameters_equal(runtime: np.ndarray, constants: np.ndarray,
+                                  cached: np.ndarray) -> bool:
+    """Compare parameter snapshots without concatenating temporary arrays."""
+    if cached.size != runtime.size + constants.size:
+        return False
+    for index in range(runtime.size):
+        if runtime[index] != cached[index]:
+            return False
+    for index in range(constants.size):
+        if constants[index] != cached[runtime.size + index]:
+            return False
+    return True
+
+
+@njit(cache=True, fastmath=False)
+def _copy_multilinear_basis(x: np.ndarray, dx: np.ndarray, basis: np.ndarray) -> bool:
+    """Refresh an owned input snapshot and detect in-place candidate changes."""
+    changed: bool = False
+    for index in range(x.size):
+        if basis[index] != x[index]:
+            changed = True
+        basis[index] = x[index]
+    for index in range(dx.size):
+        if basis[x.size + index] != dx[index]:
+            changed = True
+        basis[x.size + index] = dx[index]
+    return changed
+
+
+@njit(cache=True, fastmath=False)
+def _fill_multilinear_rhs(s_data: np.ndarray, s_indices: np.ndarray,
+                          s_indptr: np.ndarray, phi_data: np.ndarray,
+                          phi_indices: np.ndarray, phi_indptr: np.ndarray,
+                          basis: np.ndarray, monomials: np.ndarray,
+                          residual: np.ndarray) -> None:
+    """Evaluate S products and CSR Phi accumulation in reusable native buffers."""
+    for column in range(monomials.size):
+        start = s_indptr[column]
+        stop = s_indptr[column + 1]
+        degree = stop - start
+        if degree == 0:
+            product = 1.0
+        else:
+            coefficient = s_data[start]
+            product = coefficient * basis[s_indices[start]] + (1.0 - abs(coefficient))
+            if degree == 2:
+                coefficient = s_data[start + 1]
+                product *= coefficient * basis[s_indices[start + 1]] + (1.0 - abs(coefficient))
+            elif degree > 2:
+                for position in range(start + 1, stop):
+                    coefficient = s_data[position]
+                    product *= coefficient * basis[s_indices[position]] + (1.0 - abs(coefficient))
+        monomials[column] = product
+    for row in range(residual.size):
+        value: float = 0.0
+        for position in range(phi_indptr[row], phi_indptr[row + 1]):
+            value += phi_data[position] * monomials[phi_indices[position]]
+        residual[row] = value
+
+
+class MultilinearRhsPlan:
+    """Own numerical RHS workspaces; model rebuilds replace the plan."""
+    __slots__ = ('monomials', 'residual')
+
+    def __init__(self, S: sparse.csc_matrix, Phi: sparse.csr_matrix) -> None:
+        """Reserve work arrays from the extracted monomial/equation layout."""
+        self.monomials: np.ndarray = np.empty(S.shape[1], dtype=np.float64)
+        self.residual: np.ndarray = np.empty(Phi.shape[0], dtype=np.float64)
+
+    def update(self, S: sparse.csc_matrix, Phi: sparse.csr_matrix,
+               basis: np.ndarray) -> np.ndarray:
+        """Return the borrowed RHS, preserving the original accumulation order."""
+        _fill_multilinear_rhs(S.data, S.indices, S.indptr, Phi.data,
+                             Phi.indices, Phi.indptr, basis, self.monomials, self.residual)
+        return self.residual
+
+
 
 @njit(cache=True)
 def _update_multilinear_jacobian(data, indices, indptr, values,
@@ -149,6 +227,26 @@ def _update_multilinear_jacobian(data, indices, indptr, values,
     output[:] = 0.0
     for column in range(len(indptr) - 1):
         start, end = indptr[column], indptr[column + 1]
+        degree = end - start
+        if degree == 1:
+            coefficient = data[start]
+            factor = coefficient * values[indices[start]] + (1.0 - abs(coefficient))
+            if np.isfinite(coefficient * factor):
+                derivatives[start] = coefficient
+                continue
+        if degree == 2:
+            left, right = data[start], data[start + 1]
+            left_factor = left * values[indices[start]] + (1.0 - abs(left))
+            right_factor = right * values[indices[start + 1]] + (1.0 - abs(right))
+            if np.isfinite(left_factor * right_factor):
+                if abs(left_factor) <= 1e-12 and abs(right_factor) <= 1e-12:
+                    # Preserve the generic kernel's multiple-near-zero rule.
+                    derivatives[start] = 0.0
+                    derivatives[start + 1] = 0.0
+                else:
+                    derivatives[start] = left * right_factor
+                    derivatives[start + 1] = right * left_factor
+                continue
         product = 1.0
         zero_hits = 0
         zero_position = -1
@@ -973,6 +1071,7 @@ class RmsProblemMultilinear(RmsProblemPhasor):
         "_ml_runtime_jacobian",
         "_ml_runtime_blocks",
         "_ml_jacobian_plan",
+        "_ml_rhs_plan",
         "_ml_descriptor_plan",
     )
 
@@ -997,6 +1096,7 @@ class RmsProblemMultilinear(RmsProblemPhasor):
         self._ml_runtime_residual: np.ndarray | None = None
         self._ml_runtime_jacobian: sparse.csc_matrix | None = None
         self._ml_runtime_blocks: MultilinearJacobianBlocks | None = None
+        self._ml_rhs_plan: MultilinearRhsPlan | None = None
         self._ml_jacobian_plan: MultilinearJacobianPlan | None = None
         self._ml_descriptor_plan: MultilinearDescriptorPlan | None = None
         super().__init__(*args, compile_symbolic_jacobians=not ssa_only, **kwargs)
@@ -1016,10 +1116,12 @@ class RmsProblemMultilinear(RmsProblemPhasor):
             raise ValueError("Multilinear evaluation requires ordered one-dimensional x and dx vectors")
         else:
             pass
-        basis: np.ndarray = np.concatenate((x, dx))
-        if self._ml_runtime_basis is None or not np.array_equal(basis, self._ml_runtime_basis):
-            # Copy candidate values: Newton updates often mutate the caller's arrays.
-            self._ml_runtime_basis = basis
+        if self._ml_runtime_basis is None:
+            # Retain an owned snapshot; callers often mutate Newton inputs in place.
+            self._ml_runtime_basis = np.concatenate((x, dx))
+            self._ml_runtime_residual = None
+            self._ml_runtime_jacobian = None
+        elif _copy_multilinear_basis(x, dx, self._ml_runtime_basis):
             self._ml_runtime_residual = None
             self._ml_runtime_jacobian = None
         else:
@@ -1035,9 +1137,9 @@ class RmsProblemMultilinear(RmsProblemPhasor):
         """
         basis: np.ndarray = self._prepare_runtime_basis(x, dx)
         if self._ml_runtime_residual is None:
-            monomials: np.ndarray = _multilinear_monomials_csc_numba(
-                self.S.data, self.S.indices, self.S.indptr, basis)
-            self._ml_runtime_residual = np.asarray(self.Phi @ monomials).reshape(-1)
+            if self._ml_rhs_plan is None:
+                self._ml_rhs_plan = MultilinearRhsPlan(self.S, self.Phi)
+            self._ml_runtime_residual = self._ml_rhs_plan.update(self.S, self.Phi, basis)
         else:
             pass
         return self._ml_runtime_residual.copy()
@@ -1119,6 +1221,10 @@ class RmsProblemMultilinear(RmsProblemPhasor):
         j11, j12, j13, j21, j22, j23 = self.evaluate_jacobian_partials(x, dx)
         return j11, j12, j21, j22
 
+    def has_fixed_derivative_jacobian_patterns(self) -> bool:
+        """Raw blocks retain structure; S/Phi rebuilds replace their objects."""
+        return True
+
     def supports_derivative_jacobian_partials(self) -> bool:
         """Advertise independent derivative columns to the time integrators.
 
@@ -1158,9 +1264,11 @@ class RmsProblemMultilinear(RmsProblemPhasor):
         """
         # Match the compiled evaluator's fixed-equation contract: a cache hit
         # checks numeric parameter values without walking the expression trees.
-        parameters: np.ndarray = np.concatenate((self._variable_parameters_values, self._constant_params))
         if (not force_rebuild and self.S is not None and self.Phi is not None
-                and np.array_equal(parameters, self._ml_runtime_parameters)):
+                and self._ml_runtime_parameters is not None
+                and _multilinear_parameters_equal(self._variable_parameters_values,
+                                                  self._constant_params,
+                                                  self._ml_runtime_parameters)):
             return self.S, self.Phi
         else:
             # Variable lists and ordering may have changed along with equations.
@@ -1244,11 +1352,12 @@ class RmsProblemMultilinear(RmsProblemPhasor):
         self.S = S
         self.Phi = Phi
         # Parameter updates can change coefficients, factors and even sparsity.
-        self._ml_runtime_parameters = parameters.copy()
+        self._ml_runtime_parameters = np.concatenate((self._variable_parameters_values, self._constant_params))
         self._ml_runtime_basis = None
         self._ml_runtime_residual = None
         self._ml_runtime_jacobian = None
         self._ml_runtime_blocks = None
+        self._ml_rhs_plan = None
         self._ml_jacobian_plan = None
         self._ml_descriptor_plan = None
         return S, Phi

@@ -128,6 +128,8 @@ class SmallSignalStabilityRmsResults(ResultsTemplate):
             ResultTypes.RightEigenvectors,
             ResultTypes.Modes,
             ResultTypes.ParticipationFactors,
+            ResultTypes.SDomainPlot,
+            ResultTypes.SDomainPlotHz,
         ])
 
         ResultsTemplate.__init__(

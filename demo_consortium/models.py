@@ -8,14 +8,14 @@ from __future__ import annotations
 import numpy as np
 
 from VeraGridEngine.Utils.Symbolic.block import Block
-from VeraGridEngine.Utils.Symbolic.symbolic import Const, Var
+from VeraGridEngine.Utils.Symbolic.symbolic import Const, Var, hard_sat
 from VeraGridEngine.Utils.Symbolic.symbolic_ml import ml_hard_sat
 from VeraGridEngine.enumerations import VarPowerFlowReferenceType as Ref
 
 
 def source_model(vf, name: str, voltage: complex, power: complex, rating: float,
                  base: float, frequency: float, ibr: bool, emt: bool,
-                 limiter: bool = False, command: float | None = None) -> Block:
+                 limiter: bool = False, command: float | None = None, hard_reference: bool = False) -> Block:
     """Build a PF-seeded lifted classical SG or averaged virtual-synchronous IBR."""
     ratio = rating/base
     resistance, reactance = .002/ratio, .2/ratio
@@ -31,7 +31,9 @@ def source_model(vf, name: str, voltage: complex, power: complex, rating: float,
     pref = vf.add_var(f'{name}.p_limited')
     low, high = pe0-.15*ratio, pe0+.15*ratio
     limiter_block = None
-    if limiter:
+    if limiter and hard_reference:
+        limited = hard_sat(command_var, Const(low), Const(high))
+    elif limiter:
         limiter_block, limited = ml_hard_sat(vf, command_var, Const(low), Const(high), name=f'{name}_power')
     else:
         limited = command_var

@@ -43,12 +43,13 @@ if __name__ == "__main__":
 
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.io import savemat
+from VeraGridEngine.enumerations import EmtSolverTypes
+from TensyGridEngine.emt.emt_explicit_converter_demo.utils.simulation_data import save_case_data
 
 from TensyGridEngine.emt.emt_ieee9 import build_ieee9_grid, build_power_flow_options
 from TensyGridEngine.emt.emt_explicit_converter_demo.utils.gfl_ode_time_inputs import (
     build_gfl_ode_problem,
-    runtime_input_traces,
+    seed_runtime_inputs,
 )
 from TensyGridEngine.emt.emt_explicit_converter_demo.utils.simulation_data import case_dir
 from VeraGridEngine.Simulations.PowerFlow.power_flow_driver import PowerFlowDriver
@@ -177,40 +178,18 @@ def save_case(folder: Path, problem, result, input_traces):
     Both time-series files include time, so either can be loaded alone.
     Names are cell arrays in the same order as their data columns.
     """
-    # Explicit S/Phi use state and input rows; derivative rows are omitted.
-    # scipy.io.savemat preserves these as MATLAB sparse matrices.
-    folder.mkdir(parents=True, exist_ok=True)
-    if problem.S is None or problem.Phi is None:
-        problem.build_multilinear_matrices()
-    basis_names = ([variable.name for variable in problem.get_state_vars()]
-                   + [variable.name for variable in problem.sys_block.in_vars])
-    savemat(folder / "S.mat", {
-        "S": problem.S,
-        "basis_names": np.asarray(basis_names, dtype=object).reshape(1, -1),
-    }, do_compression=True)
-    savemat(folder / "Phi.mat", {"Phi": problem.Phi}, do_compression=True)
-
-    # result.values can contain more than the differential states. Select only
-    # state columns, keeping state_names in exactly the same column order.
     state_vars = problem.get_state_vars()
-    state_indices = [problem.get_var_idx(variable) for variable in state_vars]
-    # Inputs are prescribed model signals (including the three grid voltages).
-    # Their sampled traces are replayed on result.time to align every row.
-    input_names = [variable.name for variable in problem.sys_block.in_vars]
-    # In both files, time is N x 1. Inputs/states have N rows and one column
-    # per named variable. Row k always refers to time(k). Names are MATLAB
-    # cell arrays whose entries match those columns.
-    savemat(folder / "inputs.mat", {
-        "time": result.time.reshape(-1, 1),
-        "inputs": np.column_stack([input_traces[name] for name in input_names]),
-        "input_names": np.asarray(input_names, dtype=object).reshape(1, -1),
-    }, do_compression=True)
-    savemat(folder / "states.mat", {
-        "time": result.time.reshape(-1, 1),
-        "states": result.values[:, state_indices],
-        "state_names": np.asarray([variable.name for variable in state_vars], dtype=object).reshape(1, -1),
-        "fixed_dc_voltage_pu": FIXED_DC_VOLTAGE_PU,
-    }, do_compression=True)
+    input_names = [var.name for var in problem.sys_block.in_vars]
+    S, Phi = problem.build_multilinear_matrices()
+    save_case_data(
+        folder, S=S, Phi=Phi, time=result.time,
+        states=result.values[:, [problem.get_var_idx(var) for var in state_vars]],
+        state_names=[var.name for var in state_vars],
+        inputs=np.column_stack([input_traces[name] for name in input_names]),
+        input_names=input_names,
+        basis_names=[var.name for var in state_vars] + input_names,
+        metadata={"fixed_dc_voltage_pu": FIXED_DC_VOLTAGE_PU},
+    )
 
 
 def plot_comparison(simulations, voltage: complex, p0: float, q0: float) -> None:
@@ -372,10 +351,12 @@ def main() -> None:
         )
         # Reset the seed so repeated executions of this script are comparable.
         # Fixed-frequency cases contain no randomness, so the seed has no effect.
-        np.random.seed(NOISE_SEED)
+        seed_runtime_inputs(NOISE_SEED)
+        problem.options.solver_type = EmtSolverTypes.ExplicitEuler
         result = problem.simulate()
-        # Reconstruct the input values at the same times as the solved states.
-        input_traces = runtime_input_traces(problem, result.time, seed=NOISE_SEED)
+        # Keep the actual inputs used by Euler, including each random draw.
+        input_traces = {var.name: result.input_values[:, index]
+                        for index, var in enumerate(problem.sys_block.in_vars)}
         save_case(OUTPUT_DIR / name, problem, result, input_traces)
         title = f"{100 * NOISE_SCALE:g}% {description}"
         simulations.append((title, problem, result, input_traces))

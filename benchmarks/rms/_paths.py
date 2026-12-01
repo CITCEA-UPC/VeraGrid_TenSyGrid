@@ -6,7 +6,7 @@ BENCHMARK_DIR = Path(__file__).resolve().parent
 DATA_DIR = BENCHMARK_DIR / "data"
 CACHE_DIR = DATA_DIR / "cache"
 RESULTS_DIR = BENCHMARK_DIR / "results"
-for directory in ("helpers", "primary_benchmarks", "experiments"):
+for directory in ("helpers", "primary_benchmarks"):
     sys.path.append(str(BENCHMARK_DIR / directory))
 CACHE_DIR.mkdir(exist_ok=True)
 RESULTS_DIR.mkdir(exist_ok=True)

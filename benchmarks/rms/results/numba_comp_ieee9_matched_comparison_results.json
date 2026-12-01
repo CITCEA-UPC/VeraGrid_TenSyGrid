@@ -1,0 +1,43 @@
+{
+  "medians": {
+    "scalar": {
+      "preparation_s": 2.50236855500043,
+      "rhs_s": 2.9447960005200004e-06,
+      "fused_rhs_s": 2.9447960005200004e-06,
+      "simulation_s": 0.4375020939987735,
+      "rhs_time": 0.011613489956289413,
+      "jacobian_time": 0.1056576800201583,
+      "linear_solver_time": 0.2854966129652894,
+      "descriptor_s": 0.000727918000848149,
+      "eigensolve_s": 0.11751709000054689,
+      "newton_corrections": [
+        894,
+        894,
+        894
+      ]
+    },
+    "ml": {
+      "preparation_s": 0.24454489500021737,
+      "rhs_s": 6.7704250013775895e-06,
+      "fused_rhs_s": 6.7704250013775895e-06,
+      "simulation_s": 0.45577860699995654,
+      "rhs_time": 0.09084979204635601,
+      "jacobian_time": 0.06270818798839173,
+      "linear_solver_time": 0.24726917300722562,
+      "descriptor_s": 0.0033375379989593057,
+      "eigensolve_s": 0.06628197400095814,
+      "newton_corrections": [
+        894,
+        894,
+        894
+      ]
+    }
+  },
+  "scalar_first_preparation_s": 56.203399953999906,
+  "scalar_first_worker_compilation_s": 41.486564385002566,
+  "finite_modes": 78,
+  "eigenvalue_max_abs_error": 1.245086050801109e-07,
+  "trajectory_max_abs_error": 5.927258683868786e-12,
+  "shared_variables": 492,
+  "policy": "Fresh Newton and SciPy LU on every correction; initial state from each prepared problem."
+}

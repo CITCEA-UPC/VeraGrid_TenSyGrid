@@ -4876,8 +4876,9 @@ class DynamicEventTransitionType(Enum):
 
 class EmtSolverTypes(Enum):
     """
-    Jacobian construction backends for implicit solvers.
+    EMT solver implementations and implicit Jacobian construction backends.
     """
+    ExplicitEuler = "explicitEuler"  # Fixed-step explicit ODE integration
     Symbolic = "symbolic"  # Symbolic differentiation (SD)
     Automatic = "automatic"  # Sparse forward-mode AD + graph coloring
     StructuralAD = "structuralAD"  # Sparse structural automatic differentiation

@@ -16,6 +16,7 @@ from VeraGridEngine.Simulations.Rms.problems.rms_problem_template import (
 from VeraGridEngine.Simulations.Rms.jacobian_assembler import JacobianAssembler
 from VeraGridEngine.Utils.NumericalMethods.external_sparse_solver_interface import SparseLinearSolverBackendProvider
 from VeraGridEngine.basic_structures import Vec, Mat
+from VeraGridEngine.Utils.NumericalMethods.ml_auxiliary_noise import MlAuxiliaryNoise
 
 
 class BackEulerImplicitIntegration:
@@ -35,6 +36,7 @@ class BackEulerImplicitIntegration:
         "_sparse_solver_backend_provider",
         "_jacobian_assembler",
         "_timings",
+        "ml_auxiliary_noise",
     )
 
     def __init__(self,
@@ -45,7 +47,9 @@ class BackEulerImplicitIntegration:
                  max_iter: int,
                  tolerance: float = 1e-7,
                  cancel_checker: Callable[[], bool] | None = None,
-                 sparse_solver_backend_provider: SparseLinearSolverBackendProvider | None = None) -> None:
+                 sparse_solver_backend_provider: SparseLinearSolverBackendProvider | None = None,
+                 ml_auxiliary_noise: float = 1e-3,
+                 ml_auxiliary_seed: int | None = 0) -> None:
         """
         Initializes an object to solve a given DAE (Differential-Algebraic Equation) problem using numerical
         methods. This constructor sets up the time grid and prepares storage for results.
@@ -66,6 +70,8 @@ class BackEulerImplicitIntegration:
         :type tolerance: float
         :param cancel_checker: Optional cancellation callback checked at each macro time step.
         :type cancel_checker: Callable[[], bool] | None
+        :param ml_auxiliary_noise: Gaussian scale for ML auxiliary guesses each local step; zero disables.
+        :param ml_auxiliary_seed: Reproducible random stream seed, or None.
         :param sparse_solver_backend_provider: Sparse LU provider for the Newton corrections; None keeps SciPy spsolve.
         :type sparse_solver_backend_provider: SparseLinearSolverBackendProvider | None
         :return: None
@@ -87,6 +93,9 @@ class BackEulerImplicitIntegration:
         self._sparse_solver_backend_provider: SparseLinearSolverBackendProvider | None = sparse_solver_backend_provider
         # The implicit Jacobian is assembled on a packed pattern reused across Newton corrections.
         self._jacobian_assembler: JacobianAssembler = JacobianAssembler()
+        self.ml_auxiliary_noise: MlAuxiliaryNoise = MlAuxiliaryNoise(
+            problem.algebraic_vars, problem.uid2idx_vars,
+            ml_auxiliary_noise if problem.options.use_noise else 0., ml_auxiliary_seed)
 
     def _rhs_implicit(self,
                       x: Vec,
@@ -123,12 +132,12 @@ class BackEulerImplicitIntegration:
         if self.problem.get_diff_var_number() and self.problem.supports_derivative_jacobian_partials():
             bases: np.ndarray = self.problem.get_diff_var_base_indices()
             orders: np.ndarray = self.problem.get_diff_var_orders()
-            chain: sp.csc_matrix = sp.csc_matrix(
-                (h ** (-orders.astype(float)), (np.arange(bases.size), bases)),
-                shape=(bases.size, self.problem.get_all_vars_number()))
+            chain = self._jacobian_assembler.get_derivative_chain(
+                bases, h ** (-orders.astype(float)), self.problem.get_all_vars_number())
             blocks = self.problem.evaluate_jacobian_partials(x, dx)
             matrix = self._jacobian_assembler.assemble_jacobian_implicit_partials(
-                n_states, h, *blocks, chain)
+                n_states, h, *blocks, chain,
+                fixed_patterns=self.problem.has_fixed_derivative_jacobian_patterns())
         else:
             j11, j12, j21, j22 = self.problem.evaluate_jacobian_blocks(x, dx, h)
             matrix = (j22 if n_states == 0 else self._jacobian_assembler.assemble_jacobian_implicit(
@@ -148,6 +157,7 @@ class BackEulerImplicitIntegration:
         converged: bool = False
         completed_samples: int = 1
 
+        self.ml_auxiliary_noise.reset()
         x0: Vec = self.problem.get_x0()
 
         # we assume steady state
@@ -290,6 +300,8 @@ class BackEulerImplicitIntegration:
                     else:
                         pass
 
+                    # Keep accepted history untouched; shake only the ML factors in the working guess.
+                    self.ml_auxiliary_noise.apply(x_new)
                     n_iter: int = 0
                     substep_converged = state_event_retry_time is not None
                     tol: float = self.tol

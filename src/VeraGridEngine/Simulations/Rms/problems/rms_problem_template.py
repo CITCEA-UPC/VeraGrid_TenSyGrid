@@ -223,6 +223,13 @@ class RmsProblemTemplate(ABC):
         return (j11, j12, sp.csc_matrix((n_states, 0)),
                 j21, j22, sp.csc_matrix((n_algebraic, 0)))
 
+    def has_fixed_derivative_jacobian_patterns(self) -> bool:
+        """Whether raw partial objects keep immutable shapes and sparse indices.
+
+        Opting in requires returning new objects after any structural rebuild.
+        """
+        return False
+
     def supports_derivative_jacobian_partials(self) -> bool:
         """Whether this problem can separate first-order derivative inputs."""
         return False

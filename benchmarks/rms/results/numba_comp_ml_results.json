@@ -1,0 +1,169 @@
+{
+  "source_sha256": {
+    "numerical/back_euler_fx.py": "7a73153a6083438889dfe2c39a9228641006a54b515e8d771029c450c8eccb0d",
+    "problems/rms_problem_template.py": "e73427736a76734b4899dc48a34d0ba5f2ac8c9a6422ec5b8241246827763b29",
+    "problems/rms_problem_multilinear.py": "1509d5fd00265c370891c57f3e8c4f5ecf1fb4205cc86eea911307ba16502a89"
+  },
+  "backend": "ml",
+  "engine": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/api.py",
+  "head": "da8ad7d042ea7e1e7f459a0c83bf9ce539f558a6",
+  "fixture_sha256": "4360e84ac945bbf13860f68a5180d429cc30203f369995838a503419aa01142a",
+  "runs": [
+    {
+      "warmup": true,
+      "preparation_s": 1.4643545360004282,
+      "worker_compilation_s": null,
+      "rhs_s": 2.0074966000720453e-05,
+      "rhs_samples_s": [
+        1.8949283999972978e-05,
+        2.0423373999619798e-05,
+        1.9853013000101783e-05,
+        2.0074966000720453e-05,
+        2.10980269994252e-05,
+        1.927377699939825e-05,
+        2.109038300022803e-05
+      ],
+      "fused_rhs_s": 2.0074966000720453e-05,
+      "simulation_s": 2.0148639509998247,
+      "variables": 1766,
+      "derivatives": 300,
+      "initial_residual": 5.455405016618897e-10,
+      "rhs_reference_error": 1.7053025658242404e-13,
+      "newton_directional_fd_error": null,
+      "solver_timers_s": {
+        "jacobian_time": 0.27655911445617676,
+        "rhs_time": 0.3694448471069336,
+        "lag_update_time": 0.005399465560913086,
+        "linear_solver_time": 1.1185026168823242,
+        "initial_step_time": 0.0,
+        "rhs_algeb_time": 0.0,
+        "rhs_state_time": 0.0,
+        "rhs_evaluation_time": 0.36702942848205566,
+        "jacobian_blocks_time": 0.27515077590942383,
+        "jac_j11_time": 0.0,
+        "jac_j12_time": 0.0,
+        "jac_j21_time": 0.0,
+        "jac_j22_time": 0.0
+      }
+    },
+    {
+      "warmup": false,
+      "preparation_s": 1.182356487999641,
+      "worker_compilation_s": null,
+      "rhs_s": 2.1716868999646978e-05,
+      "rhs_samples_s": [
+        2.07400030003555e-05,
+        3.099732499958918e-05,
+        2.093769000020984e-05,
+        2.2491868000543036e-05,
+        2.1928962999481882e-05,
+        2.1551701000134927e-05,
+        2.1716868999646978e-05
+      ],
+      "fused_rhs_s": 2.1716868999646978e-05,
+      "simulation_s": 1.953794721000122,
+      "variables": 1766,
+      "derivatives": 300,
+      "initial_residual": 5.455405016618897e-10,
+      "rhs_reference_error": 1.7053025658242404e-13,
+      "newton_directional_fd_error": null,
+      "solver_timers_s": {
+        "jacobian_time": 0.2684042453765869,
+        "rhs_time": 0.38647031784057617,
+        "lag_update_time": 0.0021524429321289062,
+        "linear_solver_time": 1.0719234943389893,
+        "initial_step_time": 0.0,
+        "rhs_algeb_time": 0.0,
+        "rhs_state_time": 0.0,
+        "rhs_evaluation_time": 0.384166955947876,
+        "jacobian_blocks_time": 0.26708173751831055,
+        "jac_j11_time": 0.0,
+        "jac_j12_time": 0.0,
+        "jac_j21_time": 0.0,
+        "jac_j22_time": 0.0
+      }
+    },
+    {
+      "warmup": false,
+      "preparation_s": 1.4222738369999206,
+      "worker_compilation_s": null,
+      "rhs_s": 2.0981843000299705e-05,
+      "rhs_samples_s": [
+        2.0877590000054624e-05,
+        2.0925939999870026e-05,
+        2.0981843000299705e-05,
+        2.2476250999716284e-05,
+        2.1499876999769185e-05,
+        2.2265389000494906e-05,
+        2.084060099969065e-05
+      ],
+      "fused_rhs_s": 2.0981843000299705e-05,
+      "simulation_s": 2.1418584839993855,
+      "variables": 1766,
+      "derivatives": 300,
+      "initial_residual": 5.455405016618897e-10,
+      "rhs_reference_error": 1.7053025658242404e-13,
+      "newton_directional_fd_error": null,
+      "solver_timers_s": {
+        "jacobian_time": 0.3077857494354248,
+        "rhs_time": 0.39777159690856934,
+        "lag_update_time": 0.0022287368774414062,
+        "linear_solver_time": 1.1771931648254395,
+        "initial_step_time": 0.0,
+        "rhs_algeb_time": 0.0,
+        "rhs_state_time": 0.0,
+        "rhs_evaluation_time": 0.39515256881713867,
+        "jacobian_blocks_time": 0.30619382858276367,
+        "jac_j11_time": 0.0,
+        "jac_j12_time": 0.0,
+        "jac_j21_time": 0.0,
+        "jac_j22_time": 0.0
+      }
+    },
+    {
+      "warmup": false,
+      "preparation_s": 1.5814214080000966,
+      "worker_compilation_s": null,
+      "rhs_s": 2.392251000037504e-05,
+      "rhs_samples_s": [
+        2.338068400058546e-05,
+        2.392251000037504e-05,
+        2.29056110001693e-05,
+        2.4124535999362707e-05,
+        2.3286407999876245e-05,
+        3.0788971000220046e-05,
+        3.150322900000901e-05
+      ],
+      "fused_rhs_s": 2.392251000037504e-05,
+      "simulation_s": 2.476392700999895,
+      "variables": 1766,
+      "derivatives": 300,
+      "initial_residual": 5.455405016618897e-10,
+      "rhs_reference_error": 1.7053025658242404e-13,
+      "newton_directional_fd_error": null,
+      "solver_timers_s": {
+        "jacobian_time": 0.38928866386413574,
+        "rhs_time": 0.45302248001098633,
+        "lag_update_time": 0.0028460025787353516,
+        "linear_solver_time": 1.3311409950256348,
+        "initial_step_time": 0.0,
+        "rhs_algeb_time": 0.0,
+        "rhs_state_time": 0.0,
+        "rhs_evaluation_time": 0.4495425224304199,
+        "jacobian_blocks_time": 0.3872792720794678,
+        "jac_j11_time": 0.0,
+        "jac_j12_time": 0.0,
+        "jac_j21_time": 0.0,
+        "jac_j22_time": 0.0
+      }
+    }
+  ],
+  "integration_policy": "Upstream shared Newton with native API dispatch for scalar/fullvec; local optimized Backward Euler for ML. Same h/tolerance/event; solver reuse differs.",
+  "compatibility": "Both upstream variants seed equivalent P/Q/polar adapters and redirect a source cache path omitted by their constructors. FullVec additionally owns the unchanged bus-coordinate equations on connected device models, because its category assembly excludes bus-owned equations. Upstream sources untouched.",
+  "medians": {
+    "preparation_s": 1.4222738369999206,
+    "rhs_s": 2.1716868999646978e-05,
+    "fused_rhs_s": 2.1716868999646978e-05,
+    "simulation_s": 2.1418584839993855
+  }
+}

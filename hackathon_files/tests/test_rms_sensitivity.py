@@ -91,11 +91,37 @@ def test_repeated_modes_are_not_assigned_individual_sensitivities():
     assert not result['valid_modes'].any()
     assert np.isnan(result['derivatives']).all()
 
-def test_descriptor_rejection_is_explicit():
-    grid, _ = synthetic()
-    grid.problem.get_diff_var_number = lambda: 1
-    with pytest.raises(NotImplementedError, match='descriptor'):
-        build_parameterized_state_matrix(grid)
+def test_parameter_override_changes_descriptor_mass_matrix():
+    grid, handle = synthetic()
+    problem = grid.problem
+    y = problem.algebraic_vars[0]
+    parameter = problem._variable_parameters[0]
+    derivative = VarFactory().add_diff_var("dy", base_var=y)
+    problem._diff_vars = [derivative]
+    problem.get_diff_var_number = lambda: 1
+    problem._algebraic_eqs[0] -= parameter * derivative
+
+    tuner = BasicRmsTuner()
+    matrices = tuner.evaluate_state_matrices(grid, {handle: 3.0})
+    np.testing.assert_allclose(matrices['state_matrix'], [[-3, 1], [1, -3]])
+    np.testing.assert_allclose(matrices['mass_matrix'], [[1, 0], [0, 3]])
+    np.testing.assert_allclose(tuner.get_state_matrix(grid, {handle: 3.0}),
+                               matrices['state_matrix'])
+
+
+@pytest.mark.parametrize('index', (1, 2, 3))
+def test_limited_converter_pencil_matches_native_jacobians(index):
+    from VeraGridEngine.api import open_file
+    from hackathon_files.basic import case_files, initialize_grid
+
+    grid = initialize_grid(open_file(str(case_files('limited')[index])))
+    tuner = BasicRmsTuner()
+    actual = tuner.evaluate_state_matrices(grid)
+    native = tuner.get_modal_analysis(grid)
+    for name in ('state_matrix', 'mass_matrix'):
+        np.testing.assert_allclose(actual[name], native[name], atol=1e-10, rtol=1e-10)
+    assert grid.tests_used == 0
+
 
 def test_real_grid_matrix_and_mode_derivatives(unstable):
     tuner, grid, baseline = unstable

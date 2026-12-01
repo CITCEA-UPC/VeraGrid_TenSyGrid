@@ -28,6 +28,7 @@ class RmsOptions(OptionsTemplate):
         "simulation_time",
         "tolerance",
         "use_init_values",
+        "use_noise",
         "max_iter",
         "init_fix_pf_bus_voltages",
         "fmi_state_event_time_tolerance",
@@ -50,6 +51,7 @@ class RmsOptions(OptionsTemplate):
         GCProp(key="simulation_time", tpe=float),
         GCProp(key="tolerance", tpe=float),
         GCProp(key="use_init_values", tpe=bool),
+        GCProp(key="use_noise", tpe=bool),
         GCProp(key="max_iter", tpe=int),
         GCProp(key="init_fix_pf_bus_voltages", tpe=bool),
         GCProp(key="fmi_state_event_time_tolerance", tpe=float),
@@ -80,11 +82,13 @@ class RmsOptions(OptionsTemplate):
                  fmi_me_newton_max_iterations: int = 20,
                  fmi_me_max_continuous_states: int = 128,
                  fmi_me_max_runtime_evaluations_per_step: int = 100000,
-                 sparse_solver: SparseSolver = SparseSolver.SuperLU) -> None:
+                 sparse_solver: SparseSolver = SparseSolver.SuperLU,
+                 use_noise: bool = True) -> None:
         """
         RmsOptions
         :param time_step: time step of the simulations (s)
         :param simulation_time: simulation time (s)
+        :param use_noise: Perturb ML limiter auxiliary Newton guesses each step in scalar Backward Euler.
         :param max_iter: max number of iterations
         :param init_fix_pf_bus_voltages: Keep RMS bus voltages fixed at their power-flow seeds during consistent initialization.
         :param tolerance: Integration tolerance
@@ -111,6 +115,7 @@ class RmsOptions(OptionsTemplate):
         self.simulation_time: float = simulation_time
         self.tolerance: float = tolerance
         self.use_init_values: bool = use_init_values
+        self.use_noise: bool = use_noise
         self.max_iter: int = max_iter
         self.init_fix_pf_bus_voltages: bool = init_fix_pf_bus_voltages
         if (

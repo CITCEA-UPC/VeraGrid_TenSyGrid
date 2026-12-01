@@ -30,6 +30,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 import numpy as np
+from VeraGridEngine.enumerations import EmtSolverTypes
 
 import VeraGridEngine.api as gce
 from VeraGridEngine.Devices.Events.emt_event import EmtEvent
@@ -231,11 +232,11 @@ def build_problem(
                        **{diff: Const(0.0) for diff in added_diffs}},
     )
     options = EmtOptions(
-        time_step=1.0e-5, simulation_time=simulation_time,
+        time_step=4.0e-8, simulation_time=simulation_time,
         explicit=True,
         # Selects the time-domain residual/Jacobian backend, not the problem
         # class. S/Phi extraction below separately validates multi-affinity.
-        solver_type=EmtSolverTypes.Symbolic,
+        solver_type=EmtSolverTypes.ExplicitEuler,
         integration_method=DynamicIntegrationMethod.DaeTrapezoidal,
         initialization_method=EmtInitializationMethod.Explicit,
     )
@@ -257,7 +258,7 @@ def main() -> None:
     # MODEL: build both converters and the analytically substituted network.
     problem, network = build_problem()
     # These matrices certify that every equation is multi-affine. The solver
-    # selected above still runs through the symbolic EMT residual/Jacobian.
+    # evaluates the continuous polynomial right-hand side at each left endpoint.
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -298,6 +299,7 @@ def main() -> None:
         if not np.isclose(actual, value):
             raise RuntimeError(f"Event did not update {name}: {actual} != {value}")
     # SOLVE: the same native method used by the other top-level demos.
+    problem.options.solver_type = EmtSolverTypes.ExplicitEuler
     result = problem.simulate()
     if not result.initialized or not result.converged:
         raise RuntimeError(
@@ -390,7 +392,7 @@ def main() -> None:
         for event_time, *_ in event_specs:
             axis.axvline(event_time * 1e3, color="0.6", alpha=0.45, lw=0.8)
         axis.grid(True, alpha=0.3)
-        axis.legend(ncol=3, fontsize=8)
+        axis.legend(ncol=3, fontsize=8, loc="upper right")
     figure.tight_layout()
     output = output_dir / "comparison.png"
     figure.savefig(output, dpi=160)

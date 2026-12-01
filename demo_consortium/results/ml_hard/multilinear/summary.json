@@ -1,0 +1,20 @@
+{
+  "case": "ieee9",
+  "formulation": "RMS",
+  "limiter": "ml_hard_sat",
+  "initialized": true,
+  "converged": true,
+  "finite": true,
+  "final_time": 1.6,
+  "requested_duration": 1.6,
+  "lower": 0.6841575092379333,
+  "upper": 1.0183520861024147,
+  "max_clip_error": 4.1158298991206266e-10,
+  "noise_standard_deviation": 0.001,
+  "noise_seed": 0,
+  "perturbed_auxiliary_count": 8,
+  "perturbed_steps": 800,
+  "integration_calls": 1,
+  "branch_reinitializations": 0,
+  "valid": true
+}

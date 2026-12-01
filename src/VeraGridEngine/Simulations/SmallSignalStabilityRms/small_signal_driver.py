@@ -779,7 +779,7 @@ class SmallSignalStabilityRmsDriver(DriverTemplate):
         self.report_text("Preparing the RMS small-signal stability analysis...")
 
         x = self.problem.get_x0()
-        dx = np.zeros_like(x)
+        dx = np.zeros(self.problem.get_diff_var_number(), dtype=x.dtype)
 
         if not self.assessment_time == 0:
 
@@ -816,7 +816,7 @@ class SmallSignalStabilityRmsDriver(DriverTemplate):
         self.report_progress(55.0)
 
         n = self.problem.get_states_number() + self.problem.get_diff_var_number()
-        if isinstance(self.problem, RmsProblemPhasor) or self.k >= n - 1 or self.k == 0:
+        if self.k >= n - 1 or self.k == 0:
             # The dense solver returns the complete modal spectrum when all
             # system modes have been requested.
             self.report_progress(60.0)

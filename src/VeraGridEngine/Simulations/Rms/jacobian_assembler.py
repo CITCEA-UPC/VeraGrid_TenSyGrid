@@ -272,6 +272,9 @@ class JacobianAssembler:
         "_fast_assemblies",
         "_fallback_assemblies",
         "_projection_patterns",
+        "_projection_inputs",
+        "_derivative_chain_cache",
+        "_projection_ns",
         "_projection_specs",
         "_projection_matrices",
         "_projection_builds",
@@ -317,6 +320,9 @@ class JacobianAssembler:
         self._pattern_builds: int = 0
         self._fast_assemblies: int = 0
         self._fallback_assemblies: int = 0
+        self._derivative_chain_cache = None
+        self._projection_inputs = None
+        self._projection_ns = None
         self._projection_patterns = None
         self._projection_specs = None
         self._projection_matrices = None
@@ -508,10 +514,36 @@ class JacobianAssembler:
             result = self._assemble_with_scipy(ns, h, j11, j12, j21, j22)
         return result
 
+    def get_derivative_chain(self, base_indices: np.ndarray,
+                             coefficients: np.ndarray, n_variables: int) -> csc_matrix:
+        """Map derivative inputs to unknowns using solver-supplied coefficients.
+
+        The assembler owns the sparse structure and borrowed numerical buffer.
+        The integration rule supplies one coefficient per derivative input; no
+        timestep or differentiation rule is inferred here. Changed base indices
+        or dimensions replace the matrix, invalidating cached projection identity.
+        """
+        shape = (base_indices.size, n_variables)
+        cached = self._derivative_chain_cache
+        if (cached is None or cached[0].shape != shape
+                or not np.array_equal(base_indices, cached[1])):
+            chain = sp.csc_matrix(
+                (coefficients, (np.arange(base_indices.size), base_indices)),
+                shape=shape)
+            self._derivative_chain_cache = (chain, base_indices.copy(), coefficients.copy())
+        else:
+            chain = cached[0]
+            if not np.array_equal(coefficients, cached[2]):
+                # CSC entries are sorted by column; indices identify input rows.
+                chain.data[:] = coefficients[chain.indices]
+                cached[2][:] = coefficients
+        return chain
+
     def assemble_jacobian_implicit_partials(
             self, ns: int, h: float, j11: spmatrix, j12: spmatrix,
             j13: spmatrix, j21: spmatrix, j22: spmatrix,
-            j23: spmatrix, derivative_chain: spmatrix) -> csc_matrix:
+            j23: spmatrix, derivative_chain: spmatrix, *,
+            fixed_patterns: bool = False) -> csc_matrix:
         """Project independent derivative columns, then assemble Backward Euler.
 
         ``derivative_chain`` holds d(dx)/d(x_next), including each derivative's
@@ -519,7 +551,8 @@ class JacobianAssembler:
         responsible for the final Newton matrix.
         """
         j11, j12, j21, j22 = self.project_derivative_partials(
-            ns, j11, j12, j13, j21, j22, j23, derivative_chain)
+            ns, j11, j12, j13, j21, j22, j23, derivative_chain,
+            fixed_patterns=fixed_patterns)
         if ns == 0:
             return j22
         return self.assemble_jacobian_implicit(ns, h, j11, j12, j21, j22)
@@ -527,39 +560,53 @@ class JacobianAssembler:
     def project_derivative_partials(
             self, ns: int, j11: spmatrix, j12: spmatrix, j13: spmatrix,
             j21: spmatrix, j22: spmatrix, j23: spmatrix,
-            derivative_chain: spmatrix, derivative_scale: float = 1.0
+            derivative_chain: spmatrix, derivative_scale: float = 1.0, *,
+            fixed_patterns: bool = False
     ) -> tuple[csc_matrix, csc_matrix, csc_matrix, csc_matrix]:
         """Project raw partials using cached CSC positions when patterns are stable.
 
         Cached results are borrowed matrices; a later projection overwrites their
         numeric data. Irregular sparse inputs use ordinary sparse multiplication.
+        With fixed_patterns=True, each input object must have immutable structure;
+        replace the object after a structural change. Numeric values may change.
         """
         inputs = (j11, j12, j13, j21, j22, j23, derivative_chain)
-        n_vars = j11.shape[1] + j12.shape[1]
-        valid = (j11.shape == (ns, ns) and j12.shape[0] == ns
-                 and j21.shape[1] == ns
-                 and j22.shape == (j21.shape[0], j12.shape[1])
-                 and j13.shape == (ns, derivative_chain.shape[0])
-                 and j23.shape == (j21.shape[0], derivative_chain.shape[0])
-                 and derivative_chain.shape[1] == n_vars)
-        for matrix in inputs:
-            if not valid:
-                break
-            valid = (sp.isspmatrix_csc(matrix) and matrix.dtype == np.float64
-                     and _csc_storage_is_consistent(matrix.indptr, matrix.indices,
-                                                    matrix.data, matrix.shape)
-                     and _csc_pattern_is_canonical(matrix.indptr, matrix.indices,
-                                                   matrix.shape[0]))
+        # TODO: Revisit whether the fixed-pattern fast path belongs in the
+        # Jacobian assembler or with the backend that owns the sparse buffers.
+        reused = (fixed_patterns and self._projection_inputs is not None
+                  and self._projection_ns == ns
+                  and all(a is b for a, b in zip(inputs, self._projection_inputs)))
+        if not reused:
+            n_vars = j11.shape[1] + j12.shape[1]
+            valid = (j11.shape == (ns, ns) and j12.shape[0] == ns
+                     and j21.shape[1] == ns
+                     and j22.shape == (j21.shape[0], j12.shape[1])
+                     and j13.shape == (ns, derivative_chain.shape[0])
+                     and j23.shape == (j21.shape[0], derivative_chain.shape[0])
+                     and derivative_chain.shape[1] == n_vars)
+            for matrix in inputs:
+                if not valid:
+                    break
+                valid = (sp.isspmatrix_csc(matrix) and matrix.dtype == np.float64
+                         and _csc_storage_is_consistent(matrix.indptr, matrix.indices,
+                                                        matrix.data, matrix.shape)
+                         and _csc_pattern_is_canonical(matrix.indptr, matrix.indices,
+                                                       matrix.shape[0]))
+            if valid:
+                patterns = tuple((matrix.shape, matrix.indices, matrix.indptr)
+                                 for matrix in inputs)
+                matches = self._projection_patterns is not None and all(
+                    shape == old_shape and np.array_equal(indices, old_indices)
+                    and np.array_equal(indptr, old_indptr)
+                    for (shape, indices, indptr), (old_shape, old_indices, old_indptr)
+                    in zip(patterns, self._projection_patterns))
+                if not matches:
+                    self._build_derivative_projection(ns, inputs)
+            self._projection_inputs = inputs if fixed_patterns and valid else None
+            self._projection_ns = ns if fixed_patterns and valid else None
+        else:
+            valid = True
         if valid:
-            patterns = tuple((matrix.shape, matrix.indices, matrix.indptr)
-                             for matrix in inputs)
-            matches = self._projection_patterns is not None and all(
-                shape == old_shape and np.array_equal(indices, old_indices)
-                and np.array_equal(indptr, old_indptr)
-                for (shape, indices, indptr), (old_shape, old_indices, old_indptr)
-                in zip(patterns, self._projection_patterns))
-            if not matches:
-                self._build_derivative_projection(ns, inputs)
             direct_blocks = (j11, j12, j21, j22)
             derivative_blocks = (j13, j13, j23, j23)
             for direct, derivative, spec, projected in zip(

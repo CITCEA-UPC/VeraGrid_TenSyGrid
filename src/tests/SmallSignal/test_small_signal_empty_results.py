@@ -118,8 +118,8 @@ def test_small_signal_complex_tables_declare_their_plot_contracts() -> None:
     assert hertz_table.plot_type == ResultTablePlotType.COMPLEX_POINTS
     assert modes_table.plot_type == ResultTablePlotType.COMPLEX_POINTS
     assert eigenvector_table.plot_type == ResultTablePlotType.COMPLEX_VECTORS
-    assert ResultTypes.SDomainPlot not in results.available_results
-    assert ResultTypes.SDomainPlotHz not in results.available_results
+    assert ResultTypes.SDomainPlot in results.available_results
+    assert ResultTypes.SDomainPlotHz in results.available_results
     assert tuple(radians_table.index_c.tolist()) == ("Mode 0", "Mode 1")
     assert tuple(radians_table.cols_c.tolist()) == ("Real", "Imaginary [rad/s]")
     assert tuple(hertz_table.cols_c.tolist()) == ("Real", "Imaginary [Hz]")
