@@ -1,54 +1,24 @@
-% !LW recipe = Certificate batch (XeLaTeX, shell escape)
+% !TeX program = xelatex
 \documentclass[11pt]{scrreprt}
 \usepackage[english]{babel}
-% EDIT HERE: choose the signatory's institution: IWES, UPC, eRoots, HAW, or UM.
 \usepackage[UPC]{tensygrid}
 \usepackage{tikz}
-\usepackage{shellesc}
 
-% EDIT HERE: event and signature details. Paths are relative to this file.
-\newcommand{\CertificateTitle}{Certificate of Attendance}
+% EDIT HERE: event and issuer details. Paths are relative to this file.
+\providecommand{\CertificateName}{Sample Recipient}
+\providecommand{\CertificateTitle}{Certificate of Attendance}
+\providecommand{\CertificateParticipation}{attended}
 \newcommand{\CertificateEvent}{TenSyGrid Hackathon}
 \newcommand{\CertificateTheme}{Keep the Grid Stable - Dynamic Topology Optimization \& Converter Tuning}
 \newcommand{\CertificateEventDate}{November 26, 2026}
 \newcommand{\CertificateLocation}{Barcelona, Spain}
-\newcommand{\CertificateIssueDate}{[Date of issue]}
-\newcommand{\CertificateSigner}{[Signatory name]}
-\newcommand{\CertificateSignerRole}{Event Organizer}
-\newcommand{\CertificateSignerInstitution}{\usekomavar{institute}}
-\newcommand{\CertificateSignatureFile}{}
+\newcommand{\CertificateIssueDate}{\CertificateEventDate}
+\newcommand{\CertificateOrganizerNames}{CITCEA-UPC and eRoots Analytics}
 
-% EDIT HERE: add one entry per attendee. Accents and escaped characters are valid.
-\newcommand{\CertificateAttendees}{%
-  \Attendee{Luke Skywalker}
-  \Attendee{Jabba the Hutt}
-  \Attendee{Padmé Amidala}
-}
-
-% EDIT HERE: 0 generates everyone; 1, 2, ... selects a person by list position.
-\providecommand{\CertificateOnly}{0}
-
-% EDIT HERE: 1 also exports a separate PDF for everyone; 0 is normal compilation.
-% Batch export requires shell escape and always includes the full attendee list.
-\providecommand{\CertificateBatchExport}{1}
-
-% LAYOUT BELOW: no changes needed for normal use.
-\ifnum\CertificateBatchExport=1\relax
-  \ifnum\ShellEscapeStatus=1\relax
-    \renewcommand{\CertificateOnly}{0}
-  \else
-    \PackageError{certificate}{Batch export requires unrestricted shell escape}{Enable shell escape or set CertificateBatchExport to 0 for normal compilation.}
-    \renewcommand{\CertificateBatchExport}{0}
-  \fi
-\fi
+% Generate named, individual PDFs with generate_certificates.py.
 \geometry{a4paper,landscape,margin=0mm,bindingoffset=0mm}
 \pagestyle{empty}
-\hypersetup{pdftitle={Certificate of attendance},pdfauthor={TenSyGrid}}
-\newcommand{\CertificateName}{}
-\newcounter{CertificateAttendeeCount}
-\newcounter{CertificateExportIndex}
-\newif\ifCertificateExportSuccessful
-\newread\CertificateStatusRead
+\hypersetup{pdftitle={\CertificateTitle},pdfauthor={TenSyGrid}}
 \newsavebox{\CertificateNameBox}
 \newcommand{\CertificateNameDisplay}{%
   \sbox{\CertificateNameBox}{\fontsize{30}{36}\selectfont\bfseries\CertificateName}%
@@ -57,16 +27,7 @@
   \else
     \usebox{\CertificateNameBox}%
   \fi}
-\newcommand{\CertificateSignature}{%
-  \ifthenelse{\equal{\CertificateSignatureFile}{}}{%
-    \vphantom{\rule{0pt}{13mm}}%
-  }{%
-    \IfFileExists{\CertificateSignatureFile}{%
-      \includegraphics[width=57mm,height=13mm,keepaspectratio]{\CertificateSignatureFile}%
-    }{\PackageError{certificate}{Signature image not found: \CertificateSignatureFile}{Check CertificateSignatureFile at the top of this file.}}%
-  }}
-\newcommand{\MakeAttendanceCertificate}[1]{%
-\renewcommand{\CertificateName}{#1}%
+\newcommand{\MakeCertificate}{%
 \thispagestyle{empty}
 \null
 \begin{tikzpicture}[remember picture,overlay]
@@ -84,16 +45,25 @@
     {\CertificateNameDisplay};
   \draw[tglime,line width=1.2pt] ([xshift=-37mm,yshift=-89mm]current page.north) -- ([xshift=37mm,yshift=-89mm]current page.north);
   \node[anchor=north,inner sep=0pt,text=tggraphit,text width=245mm,align=center,font=\normalsize] at ([yshift=-102mm]current page.north)
-    {attended the \textbf{\CertificateEvent}\\[2mm]
+    {\CertificateParticipation{} the \textbf{\CertificateEvent}\\[2mm]
      \CertificateTheme\\[3mm]
      \CertificateEventDate\enspace\textbar\enspace\CertificateLocation};
-  \node[anchor=north west,inner sep=0pt,text=tggraphit,text width=110mm,align=left,font=\small] at ([xshift=22mm,yshift=-142mm]current page.north west)
+  \node[anchor=west,inner sep=0pt,text=tggraphit,font=\small] at ([xshift=20mm,yshift=-146mm]current page.north west)
     {\textcolor{tgpetrol}{Issued on}\quad\CertificateIssueDate};
-  \node[anchor=south,inner sep=0pt] at ([xshift=76mm,yshift=-143mm]current page.north)
-    {\CertificateSignature};
-  \draw[tggrey,line width=.5pt] ([xshift=42mm,yshift=-144mm]current page.north) -- ([xshift=110mm,yshift=-144mm]current page.north);
-  \node[anchor=north,inner sep=0pt,text=tggraphit,text width=98mm,align=center,font=\fontsize{8.5}{10}\selectfont] at ([xshift=76mm,yshift=-146mm]current page.north)
-    {\textbf{\CertificateSigner}\\[1mm]\CertificateSignerRole\\[1mm]\CertificateSignerInstitution};
+  \node[anchor=east,inner sep=0pt,text=tggraphit,align=left,font=\small]
+    (organizers) at ([xshift=-20mm,yshift=-146mm]current page.north east)
+    {\textcolor{tgpetrol}{Organized by}\\[1mm]\CertificateOrganizerNames};
+  \node[anchor=east,inner sep=0pt] (eroots) at ([xshift=-5mm]organizers.west)
+    {\includegraphics[width=24mm]{config/eRoots-logo.pdf}};
+  \node[anchor=east,inner sep=0pt] at ([xshift=-4mm]eroots.west)
+    {\includegraphics[width=23mm]{../assets/citcea-upc.png}};
+  \node[anchor=west,inner sep=0pt,text=tggraphit,align=left,font=\small]
+    (support) at ([yshift=-12mm]organizers.west)
+    {\textcolor{tgpetrol}{With support from}\\[1mm]TenSyGrid consortium};
+  \node[anchor=east,inner sep=0pt] at ([xshift=-5mm]support.west)
+    {\raisebox{-.5\height}{\includegraphics[height=7mm]{config/IWES-logo.pdf}}\hspace{4mm}
+     \raisebox{-.5\height}{\includegraphics[height=7mm]{config/HAW-logo.pdf}}\hspace{4mm}
+     \raisebox{-.5\height}{\includegraphics[height=7mm]{config/UM-logo.pdf}}};
   \draw[tggrey,line width=.4pt] ([xshift=20mm,yshift=44mm]current page.south west) -- ([xshift=-20mm,yshift=44mm]current page.south east);
   \node[anchor=center,inner sep=0pt] at ([xshift=36mm,yshift=25mm]current page.south west)
     {\includegraphics[width=30mm,height=20mm,keepaspectratio]{config/CETP-logo.pdf}};
@@ -113,53 +83,6 @@
     {\insertack};
 \end{tikzpicture}
 \clearpage}
-\newcommand{\Attendee}[1]{%
-  \stepcounter{CertificateAttendeeCount}%
-  \ifnum\CertificateOnly=0\relax
-    \MakeAttendanceCertificate{#1}%
-  \else
-    \ifnum\CertificateOnly=\value{CertificateAttendeeCount}\relax
-      \MakeAttendanceCertificate{#1}%
-    \fi
-  \fi}
-\newcommand{\CertificateExportPass}{%
-  \ShellEscape{echo 0 > certificates/\CertificateExportJob.export-status}%
-  \ShellEscape{\CertificateExportCommand\space && echo 1 > certificates/\CertificateExportJob.export-status}%
-  \openin\CertificateStatusRead=certificates/\CertificateExportJob.export-status\relax
-  \read\CertificateStatusRead to \CertificateExportStatus
-  \closein\CertificateStatusRead
-  \ifnum\CertificateExportStatus=1\relax
-  \else
-    \CertificateExportSuccessfulfalse
-    \PackageError{certificate}{Export failed for \CertificateExportJob}{Check the corresponding log file in certificates/. The individual PDF may be missing or out of date.}%
-  \fi}
-\newcommand{\CertificateExportAll}{%
-  \setcounter{CertificateExportIndex}{1}%
-  \loop\ifnum\value{CertificateExportIndex}<\numexpr\value{CertificateAttendeeCount}+1\relax
-    \edef\CertificateExportJob{certificate-\ifnum\value{CertificateExportIndex}<10 00\else\ifnum\value{CertificateExportIndex}<100 0\fi\fi\arabic{CertificateExportIndex}}%
-    \edef\CertificateExportCommand{xelatex -interaction=batchmode -halt-on-error -no-shell-escape -output-directory=certificates -jobname=\CertificateExportJob\space "\string\def\string\CertificateBatchExport{0}\string\def\string\CertificateOnly{\arabic{CertificateExportIndex}}\string\input{tensygrid-certificate.tex}"}%
-    \CertificateExportSuccessfultrue
-    \CertificateExportPass
-    \ifCertificateExportSuccessful
-      \CertificateExportPass
-    \fi
-    \ifCertificateExportSuccessful
-      \typeout{Certificate exported: certificates/\CertificateExportJob.pdf}%
-    \fi
-    \stepcounter{CertificateExportIndex}%
-  \repeat}
 \begin{document}
-\CertificateAttendees
-\ifnum\value{CertificateAttendeeCount}=0\relax
-  \PackageError{certificate}{The attendee list is empty}{Add at least one Attendee entry at the top of this file.}
-\fi
-\ifnum\CertificateOnly<0\relax
-  \PackageError{certificate}{Invalid attendee selection}{Use 0 for everyone or a positive list position.}
-\fi
-\ifnum\CertificateOnly>\value{CertificateAttendeeCount}\relax
-  \PackageError{certificate}{Selected attendee is not in the list}{Check CertificateOnly at the top of this file.}
-\fi
-\ifnum\CertificateBatchExport=1\relax
-  \CertificateExportAll
-\fi
+\MakeCertificate
 \end{document}
