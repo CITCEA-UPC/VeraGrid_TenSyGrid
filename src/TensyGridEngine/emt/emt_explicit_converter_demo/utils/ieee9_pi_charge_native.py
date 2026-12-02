@@ -32,7 +32,7 @@ def build_native_problem(output, initial_state, *, step=2.5e-6,
                          reference_value=None,
                          input_names=(), input_values=(),
                          solver_type=EmtSolverTypes.Symbolic,
-                         explicit=False):
+                         explicit=False, state_names=None, name="ieee9_pi_charge_explicit"):
     """Turn extract()'s sparse polynomial rows into a state-only EMT Block.
 
     ``output[i]`` defines dz_i/dt. The polynomial map is the actual reduced
@@ -41,7 +41,11 @@ def build_native_problem(output, initial_state, *, step=2.5e-6,
     if len(output) != len(initial_state):
         raise ValueError("Initial state and polynomial output sizes differ")
     factory = VarFactory()
-    states = [factory.add_var(f"z_{i}") for i in range(len(output))]
+    if state_names is None:
+        state_names = [f"z_{i}" for i in range(len(output))]
+    elif len(state_names) != len(output):
+        raise ValueError("One state name is required per polynomial row")
+    states = [factory.add_var(str(state_name)) for state_name in state_names]
     if reference_value is not None:
         if input_names or input_values:
             raise ValueError("Use either reference_value or input_names/input_values")
@@ -52,8 +56,8 @@ def build_native_problem(output, initial_state, *, step=2.5e-6,
     if any(mode >= len(states) + len(inputs) for row in output
            for support in row for mode in support):
         raise ValueError("Polynomial contains an unknown state/input index")
-    differentials = [factory.add_diff_var(f"d_z_{i}", base_var=state)
-                     for i, state in enumerate(states)]
+    differentials = [factory.add_diff_var(f"d_{state.name}", base_var=state)
+                     for state in states]
     # Trapezoidal integration uses dx0 in its very first step. A zero seed
     # would give the rotating 50 Hz states an artificial half-step lag.
     initial_polynomial = specialize_inputs(output, input_values)
@@ -77,7 +81,7 @@ def build_native_problem(output, initial_state, *, step=2.5e-6,
     # P_ref is an input row in explicit S/Phi extraction, so one
     # matrix pair represents both pre- and post-event equations.
     block = Block(
-        name="ieee9_pi_charge_explicit",
+        name=name,
         state_vars=states, diff_vars=differentials, state_eqs=equations,
         algebraic_vars=[], algebraic_eqs=[],
         in_vars=inputs if explicit else [],

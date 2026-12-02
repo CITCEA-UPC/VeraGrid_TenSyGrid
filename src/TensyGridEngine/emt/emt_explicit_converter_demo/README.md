@@ -13,6 +13,7 @@ Each uses VeraGrid's native `.simulate()` method.
 | `standalone_gfl_ode_ieee9.py` | The existing commented IEEE-9 initialized GFL ODE example, comparing prescribed voltage disturbances. The grid supplies the operating point. |
 | `two_gfl_kcl_ode.py` | Two GFL converters on a two-bus resistive network; KCL is substituted into the ODE. |
 | `ieee9_full_explicit.py` | The complete 103-state charge-reduced IEEE-9 ODE with dynamic π lines, a grid `EmtEvent` at 0.05 s, and a native 0.2 s simulation. |
+| `ieee9_rms_dq_explicit.py` | The RMS (synchronous dq) counterpart of the same IEEE-9 case: a 68-state explicit ODE with a STAMP-style dynamic network, the same P_ref event at 0.5 s, and a native 5 s implicit simulation at 1 ms steps. |
 
 The two-bus demo runs a power flow on the source bus and both converter buses
 with nonzero active-power injections. It maps solved voltage and current
@@ -84,3 +85,36 @@ rather than drawing new random inputs after the run.
 The exporter changes copies of the matrices; the problem's cached S/Phi
 continue to represent the continuous right-hand side. No CP decomposition
 is used by this solver.
+
+## RMS dq version of the IEEE-9 case
+
+`ieee9_rms_dq_explicit.py` sets the network up like STAMP's RMS model: every
+line current, bus-capacitor voltage and load current is a q-d state in a
+frame rotating at the 50 Hz base, so the model is an explicit ODE with no
+algebraic variables. It is built from the same `extract()` call as
+`ieee9_full_explicit.py` (`utils/ieee9_rms_dq.py`):
+
+- the EMT network rows are linear and every abc coupling block is balanced,
+  so each block is replaced by its positive-sequence coefficient plus the
+  frame-rotation terms `-ω_b Q` / `+ω_b D`;
+- the rotating slack oscillator becomes a constant source phasor;
+- each GFL keeps the `vsc_gfl_ode` equations, with its filter current as a
+  grid-frame dq state and three synchronized cos/sin pairs of the PLL angle
+  relative to the grid frame (these rotate at the slip frequency only).
+
+The result has 68 states (EMT: 103) and stays multi-affine. In abc,
+`x_a = D cos(ω_b t) + Q sin(ω_b t)`; `--validate` integrates both ODEs over
+0.2 s with tight Radau settings and checks this reconstruction (worst
+relative mismatch about 5e-10).
+
+Steady state is constant in dq, so implicit solvers can use millisecond
+steps: the default run is VeraGrid's native trapezoidal solver at 1 ms for
+5 s, within about 2.5e-4 of the state scale of a tight Radau reference. The
+network still has its fast modes (the 1000 pu Norton slack source gives
+|λ| ≈ 6.3e6 1/s), so forward Euler needs `h < 0.31 µs`, as in EMT; use
+`--solver-type ExplicitEuler --step 2.5e-7` only for short windows.
+
+Its `S.mat`/`Phi.mat` are continuous-time (`representation="continuous_rhs"`:
+`dx/dt = Phi * monomials(S, [x; u])`), not the forward-Euler next-state map
+used by the EMT demos, and the traces are saved at the solver step.
+
