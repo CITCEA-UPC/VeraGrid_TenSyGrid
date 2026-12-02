@@ -1,0 +1,201 @@
+% !TEX program = lualatex
+% Build from this directory: make slides
+% All slide content is contained in this file.
+% Source: deliverable_4.2.tex (working draft, December 2026).
+\documentclass[aspectratio=169,9pt]{beamer}
+\usepackage[english]{babel}
+\makeatletter
+\def\input@path{{./tensygrid-latex-package/koma/}{./tensygrid-latex-package/config/}}
+\makeatother
+\usepackage[UPC]{tensygrid-latex-package/tensygrid}
+\usepackage{mathtools,booktabs,tabularx}
+\graphicspath{{./config/}}
+% The theme uses this value to locate the case-sensitive partner logo.
+\makeatletter
+\def\TG@config{UPC}
+\makeatother
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize items}[circle]
+\setlength{\emergencystretch}{1em}
+\author[UPC -- CITCEA]{Alexandre Gràcia Calvo\\Carlos Herrera Vázquez\\Eduardo Prieto Araujo}
+\title[D4.2 -- Toolbox Framework]{TenSyGrid Toolbox Framework}
+\subtitle{Deliverable D4.2 -- Working draft}
+\date[December 2026]{December 2026\\Delivery date: 28 February 2027}
+\hypersetup{pdftitle={TenSyGrid D4.2 -- Toolbox Framework},
+  pdfauthor={Alexandre Gracia Calvo; Carlos Herrera Vazquez; Eduardo Prieto Araujo}}
+
+\begin{document}
+
+\begingroup
+\setbeamertemplate{footline}{}
+\begin{frame}
+  \titlepage
+\end{frame}
+\endgroup
+
+\begin{frame}{D4.2 scope}
+\begin{itemize}\setlength{\itemsep}{2ex}
+  \item Describe the toolbox \textbf{structure, functionalities and code}.
+  \item Explain how network data and dynamic models reach the numerical methods.
+  \item Document study execution, result handling and the Stability Monitor.
+  \item Support the description with reproducible framework examples.
+\end{itemize}
+\vfill
+\textcolor{tgpetrol}{Public deliverable led by UPC. Due: \textbf{28 February 2027}.}
+\end{frame}
+
+\begin{frame}{Relationship to the WP4 deliverables}
+\renewcommand{\arraystretch}{1.6}
+\begin{tabularx}{\linewidth}{@{}l l X@{}}
+\toprule
+\textbf{Deliverable} & \textbf{Focus} & \textbf{Main question}\\
+\midrule
+D4.1 & Application roadmap & Which workflows should the toolbox support?\\
+D4.2 & Toolbox framework & How are the models, methods and applications connected?\\
+D4.3 & Toolbox applications & How do the applications perform in validation cases?\\
+\bottomrule
+\end{tabularx}
+\vfill
+D4.2 uses the D4.1 roadmap to explain the software implementation.
+\end{frame}
+
+\begin{frame}{Software architecture}
+\begin{columns}[T,onlytextwidth]
+\column{.48\textwidth}
+\textcolor{tgpetrol}{\textbf{VeraGridEngine}}
+\begin{itemize}\setlength{\itemsep}{1.5ex}
+  \item Network representation and import.
+  \item Power flow and symbolic component models.
+  \item RMS and EMT numerical infrastructure.
+\end{itemize}
+\column{.48\textwidth}
+\textcolor{tgpetrol}{\textbf{TensyGridEngine}}
+\begin{itemize}\setlength{\itemsep}{1.5ex}
+  \item Project-specific study entry points.
+  \item Contingency execution and stored results.
+  \item Stability Monitor backend and browser interface.
+\end{itemize}
+\end{columns}
+\vfill
+A shared Python environment connects the general engine and project workflows.
+\end{frame}
+
+\begin{frame}{Model construction and initialisation}
+\begin{enumerate}\setlength{\itemsep}{1.6ex}
+  \item \textbf{Load network data:} topology, equipment and operating quantities.
+  \item \textbf{Attach dynamic models:} equations, parameters and connection variables.
+  \item \textbf{Assemble the system:} differential equations and algebraic constraints.
+  \item \textbf{Initialise the study:} power flow followed by dynamic consistency checks.
+\end{enumerate}
+\vfill
+Importing a network does not establish that its dynamic data are complete.
+\end{frame}
+
+\begin{frame}{RMS small-signal analysis}
+\textbf{Study condition:} equilibrium of a phasor-domain model.
+\[
+ E_0\,\Delta\dot{x}=A_0\,\Delta x,
+ \qquad A_0v_k=\lambda_k E_0v_k
+\]
+\begin{itemize}\setlength{\itemsep}{1.4ex}
+  \item Finite eigenvalues describe the local dynamic modes.
+  \item Modal outputs include frequency, damping and participation information.
+  \item Interpretation requires a consistent equilibrium and treatment of algebraic and neutral modes.
+\end{itemize}
+\vfill
+\texttt{RmsProblemMultilinear} supplies the multilinear RMS problem.
+\end{frame}
+
+\begin{frame}{EMT Floquet analysis}
+\textbf{Study condition:} periodic trajectory of the electrical waveforms.
+\[
+ M_Tv_k=\mu_kv_k,
+ \qquad \lambda_k=\frac{\log\mu_k}{T}
+\]
+\begin{itemize}\setlength{\itemsep}{1.4ex}
+  \item The period map describes perturbation evolution over one period $T$.
+  \item Multipliers inside the unit circle indicate decaying perturbations; neutral directions need separate treatment.
+  \item Check initialisation, period closure, time resolution and mode convergence.
+\end{itemize}
+\vfill
+Report the period and exponent convention, and whether the spectrum is selected or complete.
+\end{frame}
+
+\begin{frame}{Stability Monitor and contingency studies}
+\begin{columns}[T,onlytextwidth]
+\column{.48\textwidth}
+\textcolor{tgpetrol}{\textbf{Interactive study workflow}}
+\begin{itemize}\setlength{\itemsep}{1.4ex}
+  \item List networks and stored results.
+  \item Launch, follow and cancel studies.
+  \item Inspect modal and operating-point information.
+\end{itemize}
+\column{.48\textwidth}
+\textcolor{tgpetrol}{\textbf{Contingency workflow}}
+\begin{itemize}\setlength{\itemsep}{1.4ex}
+  \item Modify the equipment configuration.
+  \item Repeat initialisation and stability analysis.
+  \item Retain the outcome and diagnostics for each case.
+\end{itemize}
+\end{columns}
+\vfill
+An unsuccessful analysis must remain distinguishable from a computed stability result.
+\end{frame}
+
+\begin{frame}{Results and reproducibility}
+\begin{itemize}\setlength{\itemsep}{1.5ex}
+  \item \textbf{Inputs:} network file, dynamic models and operating condition.
+  \item \textbf{Execution:} software revision, dependencies, backend and solver settings.
+  \item \textbf{Checks:} convergence, residuals, warnings and spectrum coverage.
+  \item \textbf{Outputs:} modes, state names and links to the corresponding devices.
+\end{itemize}
+\vfill
+The application stores study results as \texttt{.tensygrid} files. Cached results need provenance to identify the configuration they represent.
+\end{frame}
+
+\begin{frame}{Code organisation}
+\renewcommand{\arraystretch}{1.5}
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+\textbf{Location} & \textbf{Responsibility}\\
+\midrule
+\texttt{src/VeraGridEngine/} & Network data, models and numerical infrastructure.\\
+\texttt{Simulations/Rms/} & RMS problem formulations within VeraGridEngine.\\
+\texttt{Simulations/EMT/} & EMT problem formulations within VeraGridEngine.\\
+\texttt{src/TensyGridEngine/} & RMS, EMT and contingency application entry points.\\
+\texttt{src/TensyGridEngine/gui/} & FastAPI backend and Stability Monitor.\\
+\texttt{trunk/benchmarks/} & Verification runners and supporting records.\\
+\bottomrule
+\end{tabularx}
+\end{frame}
+
+\begin{frame}{Work remaining before submission}
+\begin{enumerate}\setlength{\itemsep}{1.3ex}
+  \item Freeze the software revision and installation environment.
+  \item Complete the RMS and EMT component inventories and interface documentation.
+  \item Add reproducible RMS, EMT and contingency examples.
+  \item Review verification records and include supported performance measurements.
+  \item Consolidate limitations, planned extensions and submission metadata.
+\end{enumerate}
+\vfill
+\textcolor{tgpetrol}{Target: a documented and reproducible framework description by \textbf{28 February 2027}.}
+\end{frame}
+
+\begingroup
+\setbeamertemplate{footline}{}
+\begin{frame}{Acknowledgement}
+\small\insertack
+\vspace{3mm}
+\begin{center}
+\includegraphics[height=10mm]{config/CETP-logo.pdf}\hspace{12mm}
+\includegraphics[height=12mm]{config/EU-logo.pdf}\\[4mm]
+\includegraphics[width=.10\linewidth,height=12mm,keepaspectratio]{config/BMWE-logo.pdf}\hfill
+\includegraphics[width=.24\linewidth,height=12mm,keepaspectratio]{config/MCIU-logo.pdf}\hfill
+\includegraphics[width=.15\linewidth,height=12mm,keepaspectratio]{config/AEI-logo.pdf}\hfill
+\includegraphics[width=.12\linewidth,height=12mm,keepaspectratio]{config/CDTI-logo.pdf}\hfill
+\includegraphics[width=.15\linewidth,height=12mm,keepaspectratio]{config/XJENZA-logo.pdf}
+\end{center}
+\end{frame}
+\endgroup
+
+\end{document}
