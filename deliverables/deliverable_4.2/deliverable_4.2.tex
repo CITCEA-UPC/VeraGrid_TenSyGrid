@@ -1,0 +1,212 @@
+% !TEX program = lualatex
+% Compile from this directory: latexmk -lualatex deliverable_4.2.tex
+% Working draft, 02 December 2026. All report content is in this file.
+% Editorial sources (repository root):
+% deliverables/deliverable_4.1/docs/CETP_JC2023__TenSyGrid_FULL_PROPOSAL (1).pdf, WP4.
+% src/TensyGridEngine/small_signal_analysis_main.py
+% src/TensyGridEngine/small_signal_analysis_main_emt.py
+% src/TensyGridEngine/gui/dashboard.py and gui/index.html
+% src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py
+% trunk/benchmarks/README.md
+% Before release: freeze the code revision, complete model coverage and interfaces,
+% add reviewed examples, and confirm the reviewer and submission metadata.
+\documentclass[bibliography=totoc,toc=sectionentrywithdots]{scrreprt}
+\usepackage[english]{babel}
+\usepackage{lmodern,microtype}
+\makeatletter
+\def\input@path{{./tensygrid-latex-package/koma/}{./tensygrid-latex-package/config/}}
+\makeatother
+\usepackage[UPC]{tensygrid-latex-package/tensygrid}
+\geometry{marginparwidth=0pt,marginparsep=0pt}
+% Compact headers and full-width footer fields avoid the template's fixed boxes.
+\ohead*{\includegraphics[width=30mm]{config/tglogo.pdf}}
+\ifoot*{\footnotesize Page~\thepage~of~\pageref{LastPage}}
+\cfoot*{\footnotesize\textcolor{classificationcolor}{Public}}
+\ofoot*{\footnotesize TenSyGrid D 4.2}
+\setlength{\emergencystretch}{1em}
+\usepackage{mathtools,amssymb,booktabs,tabularx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\graphicspath{{./config/}{./tensygrid-latex-package/config/}}
+
+\setkomavar{fromname}{Alexandre~Gràcia~Calvo (UPC)\\ Carlos~Herrera~Vázquez (UPC)\\ Prof.~Eduardo~Prieto~Araujo (UPC)}
+\author{\usekomavar{fromname}}
+\setkomavar{docname}{TenSyGrid Toolbox Framework}
+\title{\usekomavar{docname}}
+\subject{Deliverable Report}
+\setkomavar{docnumber}{D 4.2}
+\setkomavar{workpackage}{4}
+\setkomavar{doclead}{\usekomavar{institute}}
+\setkomavar{version}{V0.1 -- Working draft}
+\setkomavar{docduedate}{28.02.2027}
+\setkomavar{docsubmissiondate}{}
+\setkomavar{docreviewdate}{}
+\setkomavar{docwpdate}{}
+\setkomavar{classification}{Public}
+\setkomavar{classificationacronym}{PU}
+\colorlet{classificationcolor}{tglime}
+\setkomavar{reviewer}{}
+\setkomavar{summary}{This deliverable describes the TenSyGrid Toolbox framework, which connects power-system network data and dynamic component models with multilinear stability-analysis methods. Building on the application roadmap of D4.1, the report addresses software structure, model assembly, numerical workflows, result handling, and access through the Stability Monitor interface.
+
+This initial working draft documents the framework at repository level and distinguishes RMS equilibrium analysis from EMT periodic-orbit analysis. It establishes the structure for a detailed account of the code and its interfaces. The final report will include a frozen software revision, reviewed model coverage, reproducible worked examples, and supporting verification records.}
+
+\hypersetup{pdftitle={TenSyGrid Toolbox Framework -- D4.2},
+  pdfauthor={Alexandre Gracia Calvo; Carlos Herrera Vazquez; Eduardo Prieto Araujo}}
+\begin{document}
+{\raggedright\maketitle}
+\newgeometry{paper=a4paper,margin=20mm,bindingoffset=5mm,top=30mm,bottom=25mm,headheight=12mm,headsep=8mm,marginparwidth=0pt,marginparsep=0pt,foot=20mm}
+\KOMAoptions{headwidth=text,footwidth=text}
+\tableofcontents
+\clearpage
+
+\chapter{Introduction}
+\section{Purpose and scope}
+The TenSyGrid project develops methods and software for assessing the stability of power systems with increasing shares of converter-interfaced generation. Its toolbox brings together network modelling, dynamic component representations, and multilinear numerical methods in a common computational environment.
+
+Deliverable D4.2, \emph{TenSyGrid Toolbox Framework}, describes the structure, functionalities, and code of this environment. The project proposal identifies D4.2 as a public report led by UPC, associated with the framework development activities of WP4. Its scope includes the integration of mathematical developments from WP1 and WP2 with power-system component models from WP3 and the application requirements identified in D4.1.
+
+D4.1 establishes the application roadmap and the use-case catalogue. D4.2 explains how the software supports those workflows: how models enter the system, how component equations are assembled, how analyses are executed, and how results reach the user. D4.3 will report application validation and basic tests of toolbox version~1.0. Verification evidence included here should therefore substantiate framework behaviour and interface consistency, with application-level conclusions developed in the subsequent deliverable.
+
+\section{Status of this document}
+This version is an initial working draft prepared in December 2026 for delivery on 28 February 2027. The architecture description is based on the source tree available during preparation. A file or analysis path being present in the repository does not establish that it has been validated for every model, network, or operating condition.
+
+Before submission, the report will identify the exact software revision, dependencies, supported model combinations, and reproducible examples. Numerical results, performance claims, and compatibility statements will be included with their corresponding evidence. Reviewer and submission metadata remain to be completed.
+
+\section{Document organisation}
+Chapter~2 introduces the framework architecture and its software boundaries. Chapter~3 describes the model construction and numerical workflows. Chapter~4 explains the available application entry points and result handling. Chapter~5 sets out the code organisation, reproducibility requirements, and verification material to be completed. Chapter~6 records the conclusions and remaining work for this draft.
+
+\chapter{Framework architecture}
+\section{Design and software boundaries}
+The framework uses a Python environment built around VeraGrid's network representation and simulation infrastructure. The source tree separates the general-purpose engine, \texttt{VeraGridEngine}, from project-specific workflows in \texttt{TensyGridEngine}. This arrangement allows the TenSyGrid application layer to reuse network import, power-flow, symbolic modelling, and simulation facilities while retaining dedicated study entry points and a web interface.
+
+Four responsibilities define the end-to-end workflow:
+\begin{enumerate}
+  \item Load network data and establish the equipment topology and parameters.
+  \item Attach compatible dynamic models, construct the coupled equations, and initialise the selected operating condition.
+  \item Execute an RMS or EMT stability study using the selected numerical formulation.
+  \item Store the study outputs and expose them for inspection and comparison.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  node distance=7mm,
+  box/.style={draw=tgpetrol,fill=tgpetrol!5,rounded corners,align=center,text width=11.5cm,inner sep=7pt,font=\small},
+  flow/.style={-{Latex},thick,draw=tgpetrol}]
+\node[box] (data) {Network data and component parameters\\VeraGrid import and internal network representation};
+\node[box,below=of data] (model) {Model construction and initialisation\\Dynamic templates, interconnection, power flow and consistency checks};
+\node[box,below=of model] (analysis) {Numerical analysis\\RMS equilibrium eigenvalues \quad or \quad EMT Floquet analysis};
+\node[box,below=of analysis] (results) {Study outputs and user access\\Stored results, diagnostics and Stability Monitor};
+\draw[flow] (data) -- (model);
+\draw[flow] (model) -- (analysis);
+\draw[flow] (analysis) -- (results);
+\end{tikzpicture}
+\caption{Functional organisation of the framework. The numerical workflow depends on the selected model representation and study type.}
+\label{fig:architecture}
+\end{figure}
+
+\section{Network data and dynamic-model information}
+The network representation contains the buses, branches, injections, and associated equipment data required to construct a study. The RMS application entry point loads a network through VeraGrid's file interface and attaches phasor models before creating the simulation problem.
+
+Network-format support and dynamic-model support must be documented separately. Importing the topology and power-flow data from a file does not establish that all controller equations, device parameters, or initial states required for a dynamic study have also been transferred. Each worked example must identify the source of its dynamic data and any default or substituted parameters.
+
+\section{Component models and extensibility}
+The framework relies on component templates and symbolic equations to describe equipment behaviour and its interconnection with the network. A component contributes variables, parameters, constitutive equations, and connection quantities. Assembly combines those contributions into the network problem used by the numerical backend.
+
+A new component must provide a consistent set of equations and interfaces, define its parameter conventions, and support the initialisation required by its target study. Multilinear transformations may introduce auxiliary variables and algebraic constraints. These additions must preserve the physical equations and their admissible state manifold. Model availability and validation status will be tabulated separately for RMS and EMT in the final report.
+
+\chapter{Model assembly and numerical workflows}
+\section{Implicit representation and operating conditions}
+An implicit dynamic model may be written as
+\begin{equation}
+  F(\dot{x},x,u,p)=0,
+\end{equation}
+where $x$ includes the model variables, $u$ denotes inputs, and $p$ contains parameters. The assembled problem includes differential equations and algebraic constraints. The multilinear representation provides a structured expression of the model equations; its relationship to the original equations must be checked at admissible states.
+
+A power-flow solution establishes electrical operating quantities. Dynamic initialisation then supplies a state consistent with the component equations and constraints. For equilibrium-based analysis, the residual at zero time derivative must be sufficiently small under declared tolerances. Successful power-flow convergence alone does not establish dynamic equilibrium.
+
+\section{RMS small-signal analysis}
+RMS studies use phasor-domain models and analyse perturbations around a steady operating condition. Linearisation of the implicit equations at an equilibrium produces a descriptor system,
+\begin{equation}
+  E_0\,\Delta\dot{x}=A_0\,\Delta x,
+  \qquad A_0v_k=\lambda_k E_0v_k.
+\end{equation}
+For a residual convention $F=0$, $E_0=\partial F/\partial\dot{x}$ and $A_0=-\partial F/\partial x$, evaluated at the operating condition with inputs and parameters fixed. Algebraic constraints can make $E_0$ singular; infinite descriptor modes require separate treatment from finite dynamic modes.
+
+For a finite mode $\lambda_k=\sigma_k+j\omega_k$, the oscillation frequency and damping ratio are
+\begin{equation}
+  f_k=\frac{|\omega_k|}{2\pi},
+  \qquad \zeta_k=-\frac{\sigma_k}{\sqrt{\sigma_k^2+\omega_k^2}}.
+\end{equation}
+The damping ratio is undefined at $\lambda_k=0$. Stability interpretation must account for reference-frame freedoms, auxiliary lifted states, numerical tolerances, and whether the solver returns a complete or selected spectrum. Participation factors additionally require a declared eigenvector normalisation and a mapping back to named states and devices.
+
+The RMS dashboard entry point constructs a \texttt{RmsProblemMultilinear} problem and runs the RMS small-signal driver. Its result filtering and status rules must be recorded with the software revision used for the final examples. A numerical status badge should be interpreted alongside the operating-point checks and the spectrum actually computed.
+
+\section{EMT periodic-orbit analysis}
+EMT studies retain the time variation of electrical waveforms. A balanced steady operating condition in the physical three-phase variables is generally periodic. Small-signal stability can therefore be studied through the linearised evolution over one period rather than through an equilibrium Jacobian alone.
+
+For a periodic solution with period $T$, let $M_T$ denote the linearised period map. Its eigenvalues $\mu_k$ are Floquet multipliers. Associated exponents satisfy
+\begin{equation}
+  \lambda_k=\frac{\log\mu_k}{T},
+\end{equation}
+with a branch choice for the complex logarithm. Interpretation must state the period and frequency convention. Multipliers inside the unit circle indicate decaying perturbations; neutral directions and multipliers close to unity require explicit treatment.
+
+The repository provides an EMT Floquet entry point for the dashboard. Its analysis depends on model initialisation, trajectory consistency, period closure, and the numerical settings used to approximate the period map. Results obtained with a selected-mode iterative solver must identify the requested and converged modes. RMS and EMT spectra represent distinct formulations and should be reported with their respective assumptions.
+
+\section{Contingency studies}
+A contingency study modifies the network configuration and repeats the appropriate operating-point and stability workflow. The project-specific contingency entry point provides a basis for such batch execution. Each case must retain its equipment change, model assumptions, convergence status, and analysis settings so that its outcome can be interpreted independently.
+
+A failed initialisation or missing modal result is an unsuccessful analysis case. The reporting layer must distinguish this outcome from a successfully computed stable, marginal, or unstable case. Comparisons across contingencies also require consistent definitions of the spectral quantities and operating constraints being compared.
+
+\chapter{Application access and result handling}
+\section{Stability Monitor interface}
+The Stability Monitor combines a browser interface with a FastAPI backend in the project-specific application layer. The backend exposes network and stored-result listings, execution requests, progress status, cancellation, and contingency-study requests. Numerical work is launched through application entry points so that the interface can follow execution and retrieve the resulting outputs.
+
+The interface supports inspection of study outcomes through modal information and operating-point quantities. The final report will include screenshots from reproducible runs and explain the relationship between the displayed indicators and their underlying data. Each screenshot will identify its study type and network case.
+
+\section{Study outputs and traceability}
+The project-specific workflows write stored study results using the \texttt{.tensygrid} extension. The RMS writer serialises a Python object using \texttt{pickle}. This is an application result format; it should be documented separately from the input network format and from a portable model-exchange specification.
+
+For reproducible reporting, an analysis record should identify the network file, dynamic-model selection, operating condition, backend, numerical settings, and software revision. It should also preserve convergence checks, warnings, state names, and the available spectrum. Cached results require enough provenance to determine whether they correspond to the current network and model configuration.
+
+\section{Relationship to the D4.1 roadmap}
+The framework connects the core workflows identified in D4.1: executing a study, inspecting stability indicators and modal results, diagnosing participating states, checking bus quantities, and comparing contingency outcomes. Additional roadmap applications depend on further modelling, numerical, and interface work.
+
+In particular, local eigenvalue and Floquet analyses do not by themselves establish a large-signal region of attraction or certify the response to arbitrary disturbances. Such capabilities require their own algorithms, assumptions, and validation evidence. The final functionality inventory will distinguish available workflows from planned extensions.
+
+\chapter{Code organisation and reproducibility}
+\section{Repository structure}
+The following paths are relative to the repository root and identify the principal implementation locations inspected for this draft. Their inclusion records code organisation; it does not imply a frozen public API.
+
+\begin{description}
+  \item[General engine.] \path{src/VeraGridEngine/}: network data structures, import facilities, symbolic modelling, and simulation infrastructure.
+  \item[RMS problems.] \path{src/VeraGridEngine/Simulations/Rms/}: RMS problem construction and numerical formulations, including \texttt{RmsProblemMultilinear}.
+  \item[EMT problems.] \path{src/VeraGridEngine/Simulations/EMT/}: EMT problem construction and simulation infrastructure.
+  \item[Project workflows.] \path{src/TensyGridEngine/}: dedicated RMS and EMT study entry points and contingency execution.
+  \item[Web application.] \path{src/TensyGridEngine/gui/}: FastAPI backend and browser interface.
+  \item[Benchmark material.] \path{trunk/benchmarks/}: RMS and EMT runners, verification documentation, and associated result records.
+\end{description}
+
+The project-level RMS and EMT entry points are \path{small_signal_analysis_main.py} and \path{small_signal_analysis_main_emt.py}, respectively, within \path{src/TensyGridEngine/}. Contingency execution is provided by \path{run_contingency.py} in the same directory. Detailed function signatures and result-field definitions will be added against the selected release revision.
+
+\section{Verification approach}
+Framework verification should cover model representation, numerical assembly, and application behaviour. At component level, checks should compare original and transformed equations and verify algebraic constraints. At assembled-system level, checks should establish operating-point consistency and the treatment of descriptor constraints. At application level, checks should confirm that inputs, execution status, and results remain traceable through the reporting interface.
+
+The repository's benchmark documentation describes RMS checks on equation representation and equilibrium consistency, and EMT checks on initialisation, periodicity, and mode extraction. It also distinguishes implementation benchmarks with generic dynamic parameters from studies using validated network-specific dynamic data. The final deliverable will cite the selected records and reproduce representative examples before presenting numerical conclusions.
+
+\section{Material to complete before submission}
+\begin{enumerate}
+  \item Freeze the software revision and document the installation environment and dependency versions.
+  \item Complete the component inventory, separating RMS and EMT support, required parameters, and verification status.
+  \item Document model interconnection, initialisation, numerical options, and application result fields with concrete code examples.
+  \item Include reproducible RMS and EMT worked examples with operating-point checks, solver diagnostics, and interpretation of the returned modes.
+  \item Include a contingency example with explicit treatment of unsuccessful cases and links to the D4.1 workflows.
+  \item Consolidate verification evidence, measured performance where supported, limitations, and the remaining development roadmap.
+\end{enumerate}
+
+\chapter{Conclusions}
+The TenSyGrid Toolbox framework connects network data, dynamic component models, multilinear numerical formulations, and application-level result inspection within a Python environment. Its organisation builds on VeraGridEngine while providing dedicated TenSyGrid workflows and a browser-based Stability Monitor.
+
+This initial draft establishes a framework-focused account of D4.2 and separates equilibrium-based RMS analysis from periodic-orbit EMT analysis. Completion of the report requires a fixed software baseline, detailed model and interface documentation, and reproducible examples supported by reviewed verification records. These additions will provide the evidence needed to describe the framework delivered on 28 February 2027.
+
+\end{document}
