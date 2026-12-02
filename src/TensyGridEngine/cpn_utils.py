@@ -280,6 +280,61 @@ class CpnSystem:
     raw_eqs_list: list[str] = field(default_factory=list)
 
 
+def add_state_derivative_terms(problem_ml) -> tuple[sparse.csc_matrix, sparse.csr_matrix, list]:
+    """Return S, Phi and raw equations with each state row written as f(x) - dx/dt.
+
+    VeraGrid stores state equations as right-hand sides only (dx/dt = f(x)),
+    so problem_ml.Phi holds f(x) in the state rows and the solvers add the
+    derivative themselves. The CPN export needs the complete residual, so the
+    derivative monomial is added here, leaving problem_ml.S/Phi untouched.
+    With dx/dt = 0 this reduces to the former f(x) = 0 rows.
+
+    Returns:
+        S: Basis (state, algebraic, derivative variables) x monomials
+        Phi: Equations x monomials
+        raw_eqs: Symbolic state equations (f - dx/dt) followed by algebraic equations
+    """
+    n_sa = len(problem_ml.state_and_algebraic_vars)
+    state_vars = list(problem_ml._state_vars)
+    diff_vars = list(problem_ml._diff_vars)
+    diff_by_base = {dv.base_var.uid: (k, dv) for k, dv in enumerate(diff_vars) if dv.base_var is not None}
+
+    S = sparse.csc_matrix(problem_ml.S)
+    Phi = sparse.lil_matrix(problem_ml.Phi)
+
+    # Reuse an existing monomial that is exactly one derivative variable.
+    single_deriv_col: dict[int, int] = {}
+    for col in range(S.shape[1]):
+        start, end = S.indptr[col], S.indptr[col + 1]
+        if end - start == 1 and S.indices[start] >= n_sa and S.data[start] == 1.0:
+            single_deriv_col.setdefault(int(S.indices[start]) - n_sa, col)
+
+    new_cols: list[int] = []
+    state_eqs = list(problem_ml.get_state_eqs)
+    for i, var in enumerate(state_vars):
+        entry = diff_by_base.get(var.uid)
+        if entry is None:
+            continue
+        k, dv = entry
+        col = single_deriv_col.get(k)
+        if col is None:
+            col = S.shape[1] + len(new_cols)
+            single_deriv_col[k] = col
+            new_cols.append(k)
+            Phi.resize((Phi.shape[0], col + 1))
+        Phi[i, col] = Phi[i, col] - 1.0
+        state_eqs[i] = state_eqs[i] - dv
+
+    if new_cols:
+        extra = sparse.csc_matrix((np.ones(len(new_cols)), ([n_sa + k for k in new_cols], np.arange(len(new_cols)))),
+                                  shape=(S.shape[0], len(new_cols)))
+        S = sparse.hstack([S, extra], format="csc")
+
+    Phi = Phi.tocsr()
+    Phi.eliminate_zeros()
+    return S, Phi, state_eqs + list(problem_ml.get_algebraic_eqs)
+
+
 def build_var_names(problem_ml) -> tuple[list[str], dict[int, str]]:
     """Build unique variable names with uid-based suffixes for duplicates.
 
@@ -919,7 +974,8 @@ def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True) -> Cp
     Args:
         problem_ml: RmsProblemMultilinear with built multilinear matrices
         jaume_flag: Enable equation dedup, simplification, and rank reduction
-        zero_derivatives: Substitute dx/dt=0 for steady-state computation
+        zero_derivatives: Substitute dx/dt=0 for steady-state computation (state rows f(x) = 0);
+            when False, state rows are exported as f(x) - dx/dt = 0
 
     Returns:
         CpnSystem with processed S, Phi, variable/equation lists
@@ -932,17 +988,20 @@ def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True) -> Cp
     orig_keep_idx = np.arange(n_sa)
     pinned_vars: dict[str, float] = {}
 
+    # State rows become f(x) - dx/dt; problem_ml.S/Phi only hold f(x).
+    S_full, Phi_full, full_eqs = add_state_derivative_terms(problem_ml)
+
     if zero_derivatives:
-        S_vars = problem_ml.S[:n_sa, :]
-        diff_rows = problem_ml.S[n_sa:, :]
+        S_vars = S_full[:n_sa, :]
+        diff_rows = S_full[n_sa:, :]
         deriv_cols = diff_rows.getnnz(axis=0) > 0
         keep_cols = np.where(~deriv_cols)[0]
 
         S = S_vars[:, keep_cols]
-        Phi = problem_ml.Phi[:, keep_cols]
+        Phi = Phi_full[:, keep_cols]
         Phi.eliminate_zeros()
 
-        print(f"  deriv-filter: S={S.shape} Phi={Phi.shape} keep={len(keep_cols)}/{problem_ml.S.shape[1]}  n_sa={n_sa} n_eqs={problem_ml.Phi.shape[0]} n_diff={problem_ml.S.shape[0] - n_sa}")
+        print(f"  deriv-filter: S={S.shape} Phi={Phi.shape} keep={len(keep_cols)}/{S_full.shape[1]}  n_sa={n_sa} n_eqs={Phi_full.shape[0]} n_diff={S_full.shape[0] - n_sa}")
 
         subs_map = {dvar: Const(0.0) for dvar in problem_ml._diff_vars}
         if hasattr(problem_ml, '_variable_parameters') and hasattr(problem_ml, '_variable_parameters_values'):
@@ -951,17 +1010,19 @@ def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True) -> Cp
         if hasattr(problem_ml, '_constant_parameters') and hasattr(problem_ml, '_constant_params'):
             for p, val in zip(problem_ml._constant_parameters, problem_ml._constant_params):
                 subs_map[p] = Const(float(val))
-        all_raw_eqs = [eq.subs(subs_map).simplify() for eq in problem_ml.get_state_eqs + problem_ml.get_algebraic_eqs]
+        all_raw_eqs = [eq.subs(subs_map).simplify() for eq in full_eqs]
     else:
-        S = problem_ml.S
-        Phi = problem_ml.Phi
+        S = S_full
+        Phi = Phi_full
         # Also include diff_vars in the variable list so S rows match
         diff_vars = list(problem_ml._diff_vars) if hasattr(problem_ml, '_diff_vars') else []
         for dv in diff_vars:
+            # One name per S row: suffix duplicates as build_var_names does.
             name = str(dv)
-            if name not in vars_list:
-                vars_list.append(name)
-                uid_to_name[dv.uid] = name
+            if name in vars_list:
+                name = f"{name}_{dv.uid}"
+            vars_list.append(name)
+            uid_to_name[dv.uid] = name
             orig_keep_idx = np.append(orig_keep_idx, -1)
         subs_map = {}
         if hasattr(problem_ml, '_variable_parameters') and hasattr(problem_ml, '_variable_parameters_values'):
@@ -970,7 +1031,7 @@ def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True) -> Cp
         if hasattr(problem_ml, '_constant_parameters') and hasattr(problem_ml, '_constant_params'):
             for p, val in zip(problem_ml._constant_parameters, problem_ml._constant_params):
                 subs_map[p] = Const(float(val))
-        all_raw_eqs = [eq.subs(subs_map).simplify() for eq in problem_ml.get_state_eqs + problem_ml.get_algebraic_eqs]
+        all_raw_eqs = [eq.subs(subs_map).simplify() for eq in full_eqs]
 
     eqs_list, keep_eq_mask = build_eqs_list(all_raw_eqs, uid_to_name, deduplicate=jaume_flag)
     raw_eqs_list = list(eqs_list)
