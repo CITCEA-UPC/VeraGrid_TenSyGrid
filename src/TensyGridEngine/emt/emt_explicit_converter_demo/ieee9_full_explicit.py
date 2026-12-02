@@ -39,7 +39,7 @@ from TensyGridEngine.emt.emt_explicit_converter_demo.experiments.ieee9_pi_charge
 from TensyGridEngine.emt.emt_explicit_converter_demo.utils.ieee9_pi_charge_native import build_native_problem
 from TensyGridEngine.emt.emt_explicit_converter_demo.utils.ieee9_pi_charge_polynomial import extract, specialize_reference
 from TensyGridEngine.emt.emt_explicit_converter_demo.utils.explicit_input_events import ExplicitInputEvents
-from TensyGridEngine.emt.emt_explicit_converter_demo.utils.simulation_data import case_dir, save_case_data
+from TensyGridEngine.emt.emt_explicit_converter_demo.utils.simulation_data import SAVE_STEP, case_dir, save_case_data, save_stride
 from VeraGridEngine.enumerations import EmtSolverTypes
 
 
@@ -162,10 +162,11 @@ def main(*, event_time=0.05, end_time=0.2, power_step=0.10,
     )
     data_path = output_dir / "timeseries.npz"
     plot_path = output_dir / "comparison.png"
-    np.savez_compressed(data_path, time=time, state=state,
-                        bus_voltage_rms=voltage_rms, converter_current_rms=current_rms,
-                        converter_active_power=active_power, event_time=event_time,
-                        power_step=power_step, native_step=step)
+    saved = slice(None, None, save_stride(time))
+    np.savez_compressed(data_path, time=time[saved], state=state[saved],
+                        bus_voltage_rms=voltage_rms[saved], converter_current_rms=current_rms[saved],
+                        converter_active_power=active_power[saved], event_time=event_time,
+                        power_step=power_step, native_step=step, sample_time=SAVE_STEP)
     fig, axes = plt.subplots(3, 1, figsize=(11, 9), sharex=True, constrained_layout=True)
     plot_samples = slice(None, None, max(1, len(time) // 10000))
     for j, bus in enumerate((1, 2, 5)):
