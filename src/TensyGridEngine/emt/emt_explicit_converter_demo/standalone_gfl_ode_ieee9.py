@@ -61,7 +61,7 @@ NOISE_SEED = 20260914       # Makes random disturbances repeatable between runs.
 SIMULATION_TIME = 0.15      # Seconds of simulated physical time, not wall time.
 FIXED_DC_VOLTAGE_PU = 1.03  # Stiff DC voltage used by the IEEE9 GFL adapter.
 DISTURBANCE_START = 0.00    # Seconds; before this, the voltage is clean.
-NOISE_SCALE = 0.75          # Change this to control disturbance intensity in every case.
+NOISE_SCALE = 0.2          # Change this to control disturbance intensity in every case.
 
 # Each row is (output folder, plot title, disturbance defined below).
 CASES = (
