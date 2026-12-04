@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 import os
 import pickle
 import re
@@ -226,6 +227,11 @@ def _assess_result(data: dict, study: str) -> dict:
         margin = max(re_ for re_, _ in stability_pairs)
         margin_definition = "max_real_part"
 
+    if margin is not None:
+        margin = float(margin)
+        if not math.isfinite(margin):
+            margin = None
+
     stable = data.get("stable")
     if stable is None and stability_pairs:
         if is_emt and data.get("unstable_threshold") is not None:
@@ -253,7 +259,7 @@ def _assess_result(data: dict, study: str) -> dict:
     elif status not in ("STABLE", "MARGINAL", "UNSTABLE"):
         if stable:
             status = "STABLE"
-        elif margin is not None and float(margin) < 0.001:
+        elif margin is not None and margin < 0.001:
             status = "MARGINAL"
         else:
             status = "UNSTABLE"
