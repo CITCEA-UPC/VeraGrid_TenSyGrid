@@ -1,0 +1,716 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+
+% --- Idioma i codificació ---
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[catalan]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+
+% --- Matemàtiques i gràfics ---
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,fit,backgrounds,decorations.pathmorphing,patterns}
+
+% --- Codi (per a l'exemple de VeraGrid) ---
+\usepackage{listings}
+\lstdefinestyle{code}{
+  basicstyle=\ttfamily\small,
+  keywordstyle=\bfseries,
+  commentstyle=\itshape\color{gray},
+  showstringspaces=false,
+  frame=single,
+  framerule=0.3pt,
+  columns=fullflexible,
+  breaklines=true
+}
+\lstset{style=code}
+
+% --- Tema ---
+\usetheme{Madrid}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+
+% --- Colors corporatius (personalitzables) ---
+\definecolor{principal}{RGB}{0,70,127}
+\definecolor{accent}{RGB}{0,150,130}
+\setbeamercolor{structure}{fg=principal}
+\setbeamercolor{title}{fg=white,bg=principal}
+\setbeamercolor{frametitle}{fg=white,bg=principal}
+\setbeamercolor{block title}{fg=white,bg=principal}
+\setbeamercolor{block body}{bg=principal!5}
+
+% --- Metadades ---
+\title[PF i dinàmica de convertidors]{Del flux de potència al model físic dinàmic}
+\subtitle{Del règim permanent a la dinàmica de convertidors}
+\author{Nom de l'autor}
+\institute{Institució / Equip}
+\date{\today}
+
+\begin{document}
+
+% ============================================================
+% PORTADA
+% ============================================================
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Contingut}
+  \tableofcontents
+\end{frame}
+
+% ============================================================
+\section{Fonaments del flux de potència}
+% ============================================================
+
+% --- Diapositiva: PF + IEEE 9 + VeraGrid ---
+\begin{frame}[fragile]{Flux de potència (Power Flow)}
+  \begin{columns}[T,onlytextwidth]
+    % --- Columna esquerra: IEEE 9 ---
+    \begin{column}{0.62\textwidth}
+      \textbf{Model IEEE 9 busos (esquema unifilar)}
+
+      \vspace{-0.6em}
+      \centering
+      \resizebox{0.72\linewidth}{!}{%
+      \begin{tikzpicture}[
+          >=Stealth,
+          font=\sffamily\scriptsize,
+          % Estils de busos (barres horitzontals)
+          bus/.style={line width=3pt, line cap=round},
+          bus_slack/.style={bus, orange!80!yellow},
+          bus_pv/.style={bus, yellow!75!green},
+          bus_pq/.style={bus, green!65!black},
+          % Línies de transmissió
+          line/.style={thick, green!55!black},
+          % Símbols de generador i càrrega
+          gen/.style={circle, draw=yellow!70!green, thick, minimum size=0.65cm, inner sep=0pt, font=\bfseries\small, text=green!60!black},
+          load/.style={->, thick, green!65!black},
+          % Caixes d'informació dels busos
+          infobox/.style={draw=black!50, rounded corners=2pt, fill=white, align=left, inner sep=3pt, font=\sffamily\tiny}
+      ]
+
+      % ================= BUSOS (BARRES) =================
+      % Esquerra (de baix a dalt)
+      \draw[bus_slack] (0, 2) -- (1.8, 2);     % Bus 0 (Slack)
+      \draw[bus_pq]    (1, 6.2) -- (2.8, 6.2); % Bus 4 (PQ)
+      \draw[bus_pv]    (0, 10) -- (1.8, 10);   % Bus 2 (PV)
+      \draw[bus_pq]    (2, 8.8) -- (3.8, 8.8); % Bus 5 (PQ)
+
+      % Centre-baix
+      \draw[bus_pq]    (3.5, 0.8) -- (5.3, 0.8); % Bus 3 (PQ)
+
+      % Dalt-dreta
+      \draw[bus_pq]    (7.8, 10.8) -- (9.6, 10.8); % Bus 6 (PQ)
+
+      % Centre-dreta
+      \draw[bus_pv]    (6.8, 5.8) -- (8.6, 5.8);   % Bus 1 (PV)
+      \draw[bus_pq]    (11.6, 5.8) -- (13.4, 5.8); % Bus 7 (PQ)
+
+      % Baix-dreta
+      \draw[bus_pq]    (9.2, 0) -- (11, 0);     % Bus 8 (PQ)
+
+      % ================= GENERADORS =================
+      % Gen en Bus 0
+      \draw[thick, yellow!70!green] (0.9, 2) -- (0.9, 1.35);
+      \node[gen] (G0) at (0.9, 1.0) {$\sim$};
+      \node[below=1pt of G0, align=center, font=\tiny] {P +71.6 MW\\Q +27.0 MVAr};
+
+      % Gen en Bus 2
+      \draw[thick, yellow!70!green] (0.9, 10) -- (0.9, 9.35);
+      \node[gen] (G2) at (0.9, 9.0) {$\sim$};
+      \node[below=1pt of G2, align=center, font=\tiny] {P +85.0 MW\\Q -10.9 MVAr};
+
+      % Gen en Bus 1
+      \draw[thick, yellow!70!green] (7.7, 5.8) -- (7.7, 5.15);
+      \node[gen] (G1) at (7.7, 4.8) {$\sim$};
+      \node[below=1pt of G1, align=center, font=\tiny] {P +163.0 MW\\Q +6.7 MVAr};
+
+      % ================= CÀRREGUES =================
+      % Càrrega en Bus 4
+      \draw[load] (1.9, 6.2) -- (1.9, 5.4) node[below, align=center, font=\tiny] {P -90.0 MW\\Q -30.0 MVAr};
+
+      % Càrrega en Bus 6
+      \draw[load] (8.7, 10.8) -- (8.7, 10.0) node[below, align=center, font=\tiny] {P -100.0 MW\\Q -35.0 MVAr};
+
+      % Càrrega en Bus 8
+      \draw[load] (10.1, 0) -- (10.1, -0.8) node[below, align=center, font=\tiny] {P -125.0 MW\\Q -50.0 MVAr};
+
+      % ================= LÍNIES DE CONNEXIÓ =================
+      % Bus 0 - Bus 3
+      \draw[line] (1.4, 2) -- (3.8, 0.8);
+      % Bus 3 - Bus 4
+      \draw[line] (4.0, 0.8) -- (1.9, 6.2);
+      % Bus 4 - Bus 5
+      \draw[line] (2.6, 6.2) -- (2.2, 8.8);
+      % Bus 2 - Bus 5
+      \draw[line] (1.5, 10) -- (2.1, 8.8);
+      % Bus 5 - Bus 6
+      \draw[line] (3.4, 8.8) -- (8.1, 10.8);
+      % Bus 6 - Bus 7
+      \draw[line] (9.3, 10.8) -- (11.8, 5.8);
+      % Bus 1 - Bus 7
+      \draw[line] (8.6, 5.8) -- (11.6, 5.8);
+      % Bus 7 - Bus 8
+      \draw[line] (11.8, 5.8) -- (10.8, 0);
+      % Bus 8 - Bus 3
+      \draw[line] (9.5, 0) -- (5.0, 0.8);
+
+      % ================= ETIQUETES DE DADES DE BUS =================
+      \node[infobox, right=2pt] at (1.8, 2.3) {\textbf{0: bus 0 [Slack]}\\V = 358.80 kV\\1.0400$\angle$0.00$^\circ$ p.u.\\P = 71.64 MW\\Q = 27.05 MVAr};
+      \node[infobox, right=2pt] at (1.8, 10.2) {\textbf{2: bus 2 [PV]}\\V = 353.62 kV\\1.0250$\angle$4.66$^\circ$ p.u.\\P = 85.00 MW\\Q = -10.86 MVAr};
+      \node[infobox, right=2pt] at (3.8, 8.8) {\textbf{5: bus 5 [PQ]}\\V = 356.16 kV\\1.0324$\angle$1.97$^\circ$ p.u.\\P = 0.00 MW\\Q = 0.00 MVAr};
+      \node[infobox, right=2pt] at (2.8, 6.2) {\textbf{4: bus 4 [PQ]}\\V = 349.37 kV\\1.0127$\angle$-3.69$^\circ$ p.u.\\P = -90.00 MW\\Q = -30.00 MVAr};
+      \node[infobox, right=2pt] at (5.3, 0.8) {\textbf{3: bus 3 [PQ]}\\V = 353.90 kV\\1.0258$\angle$-2.22$^\circ$ p.u.\\P = 0.00 MW\\Q = 0.00 MVAr};
+      \node[infobox, right=2pt] at (9.6, 10.8) {\textbf{6: bus 6 [PQ]}\\V = 350.48 kV\\1.0159$\angle$0.73$^\circ$ p.u.\\P = -100.00 MW\\Q = -35.00 MVAr};
+      \node[infobox, above right=1pt] at (8.2, 5.9) {\textbf{1: bus 1 [PV]}\\V = 353.62 kV\\1.0250$\angle$9.28$^\circ$ p.u.\\P = 163.00 MW\\Q = 6.65 MVAr};
+      \node[infobox, right=2pt] at (13.4, 5.8) {\textbf{7: bus 7 [PQ]}\\V = 353.89 kV\\1.0258$\angle$3.72$^\circ$ p.u.\\P = 0.00 MW\\Q = 0.00 MVAr};
+      \node[infobox, right=2pt] at (11.0, 0.2) {\textbf{8: bus 8 [PQ]}\\V = 343.49 kV\\0.9956$\angle$-3.99$^\circ$ p.u.\\P = -125.00 MW\\Q = -50.00 MVAr};
+
+      \end{tikzpicture}%
+      }
+    \end{column}
+
+    % --- Columna dreta: VeraGrid bàsic ---
+    \begin{column}{0.36\textwidth}
+      \textbf{VeraGrid bàsic}
+      \vspace{0.4em}
+
+      \begin{block}{Objectiu}
+        Calcular l'estat estacionari de la xarxa:
+        $V_i, \theta_i, P_{ij}, Q_{ij}$.
+      \end{block}
+
+      \vspace{0.2em}
+      \textbf{Flux típic (exemple):}
+\begin{lstlisting}[language=Python,basicstyle=\ttfamily\fontsize{5.5}{6.2}\selectfont]
+import VeraGridEngine as vg
+grid = vg.open_file("ieee9.veragrid")
+res = vg.power_flow(grid)
+print(res.get_bus_df())
+\end{lstlisting}
+
+      \vspace{0.2em}
+      {\scriptsize \textit{Ajustar segons l'API/versió real de VeraGrid.}}
+    \end{column}
+  \end{columns}
+\end{frame}
+% ============================================================
+\section{Classificació de busos i dispositius}
+% ============================================================
+
+\begin{frame}{Classificació de busos i dispositius}
+  \centering
+  \scriptsize
+  \renewcommand{\arraystretch}{1.15}
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}p{2.2cm}p{2.5cm}p{2.4cm}p{5.2cm}@{}}
+    \toprule
+    \textbf{Tipus de bus} & \textbf{Dades conegudes} & \textbf{Incògnites (solver)} & \textbf{Significat / importància operativa} \\
+    \midrule
+    \textbf{Slack / Swing} ($V\theta$) & $|V|$, $\theta$ & $P$, $Q$ & Referència angular i balanç global. Absorbeix desajust de pèrdues i potència no assignada. \\
+    \textbf{PV} (generació) & $P$, $|V|$ & $Q$, $\theta$ & Generador amb control de tensió (AVR). Si $Q$ arriba a límit, pot passar a PQ. \\
+    \textbf{PQ} (càrrega) & $P$, $Q$ & $|V|$, $\theta$ & Càrrega o node passiu. El voltatge resultant indica qualitat de subministrament. \\
+    \textbf{STATCOM / SVC} & $P\!\approx\!0$, $V_{\text{ref}}$, $Q_{\min/\max}$ & $Q$, $\theta$ (o $|V|$) & Compensació reactiva ràpida i contínua; suport de tensió. \\
+    \textbf{Bancs fixos} (L/C) & $Q_{\text{nom}}$ (esglaons) & Efecte sobre $|V|$, $\theta$ & Compensació discreta; ajusta perfil de tensió i factor de potència. \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{0.2em}
+  \begin{block}{Balanç nodal}
+    \vspace{-0.7em}
+    \[
+      P_i + jQ_i = \tilde{V}_i \sum_{j=1}^{N} \left(Y_{ij}\tilde{V}_j\right)^{*}
+      \qquad\Rightarrow\qquad 2N \text{ equacions reals, } 2N \text{ incògnites}
+    \]
+    \vspace{-0.5em}
+  \end{block}
+\end{frame}
+
+% ============================================================
+\section{Dispositius de transmissió i restriccions}
+% ============================================================
+
+\begin{frame}{Dispositius de transmissió i restriccions}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.52\textwidth}
+      \textbf{Modelatge en branques}
+      \begin{itemize}
+        \item \textbf{Línia $\pi$:} $Z_s = R + jX$, $Y_{sh}=jB$.
+        \[
+          Y_{br}=\!\begin{bmatrix}
+            \tfrac{1}{Z_s}+\tfrac{Y_{sh}}{2} & -\tfrac{1}{Z_s}\\[2pt]
+            -\tfrac{1}{Z_s} & \tfrac{1}{Z_s}+\tfrac{Y_{sh}}{2}
+          \end{bmatrix}
+        \]
+        \item \textbf{Transformador OLTC:} relació variable $t$.
+        \[
+          Y_{br}=\!\begin{bmatrix}
+            \tfrac{y}{t^2} & -\tfrac{y}{t}\\[2pt]
+            -\tfrac{y}{t} & y
+          \end{bmatrix},\quad t\in[t_{\min},t_{\max}]
+        \]
+        \item \textbf{Desfasador (PST):} $t = |t|e^{j\phi}$, controla flux $P$.
+        \item \textbf{HVDC (en PF):} injeccions $P$ (i $Q$ als extrems) segons mode de control.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \textbf{Lògica de commutació de límits}
+      \begin{block}{PV $\rightarrow$ PQ (límits de reactiva)}
+        Si $Q_g < Q_{\min}$ o $Q_g > Q_{\max}$:
+        \begin{enumerate}
+          \item Fixar $Q_g$ al límit violat.
+          \item Alliberar $|V|$ (la barra passa a PQ).
+          \item Reavaluar en iteracions posteriors (possible retorn a PV).
+        \end{enumerate}
+      \end{block}
+      \vspace{0.2em}
+      \begin{alertblock}{Límits de taps (OLTC/PST)}
+        Els taps se saturen a $t_{\min}/t_{\max}$. Un tap saturat implica pèrdua de regulació local de tensió o de flux.
+      \end{alertblock}
+    \end{column}
+  \end{columns}
+\end{frame}
+% ============================================================
+\section{Contingència a la barra slack}
+% ============================================================
+
+\begin{frame}{Contingència a la barra Slack}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.50\textwidth}
+      \textbf{Impacte matemàtic}
+      \begin{itemize}\setlength\itemsep{0.15em}
+        \item Sense slack: les potències només depenen de \textbf{diferències} angulars $\theta_{ij}$.
+        \item Jacobiana \textbf{singular} (falta referència) $\Rightarrow$ Newton--Raphson no convergeix.
+        \item El desajust $\Delta P = \sum P_G - \sum P_D - P_{pèrdues}$ no té on absorbir-se.
+      \end{itemize}
+
+      \vspace{0.2em}
+      \textbf{Solucions en simulació}
+      \begin{itemize}\setlength\itemsep{0.15em}
+        \item \textbf{Reassignació automàtica} de slack al generador més gran disponible.
+        \item \textbf{Distributed slack}: repartiment per estatismes $R_i$.
+        \[
+          \Delta P_i = \Delta P_{tot}\,\frac{\alpha_i}{\sum_k \alpha_k},\;\; \alpha_i \!\propto\! \tfrac{1}{R_i}
+        \]
+        \item \textbf{Gestió d'illes}: un slack per illa elèctrica.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \textbf{Impacte físic real}
+      \begin{block}{Desequilibri potència--freqüència}
+        \vspace{-0.6em}
+        \[
+          2H\,\frac{df}{dt} = P_m - P_e \;\; (\text{p.u.})
+        \]
+        \vspace{-0.8em}
+      \end{block}
+      \vspace{0.1em}
+      \begin{itemize}\setlength\itemsep{0.15em}
+        \item \textbf{Resposta primària (governors):} actuació ràpida (s), limita $\Delta f$.
+        \item \textbf{AGC (secundària):} recupera $f$ i intercanvis (minuts).
+        \item \textbf{UFLS:} deslastre per baixa freqüència si falta reserva.
+      \end{itemize}
+      \vspace{0.1em}
+      \begin{alertblock}{Idea clau}
+        El \emph{slack} numèric és l'abstracció del balanç potència--freqüència real.
+      \end{alertblock}
+    \end{column}
+  \end{columns}
+\end{frame}
+% ============================================================
+\section{Relació PF -- dinàmica en equilibri}
+% ============================================================
+
+\begin{frame}{D'equacions DAE a l'equilibri estacionari}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.46\textwidth}
+      \textbf{Sistema algebraic-diferencial (DAE):}
+      \vspace{-0.3em}
+      \[
+        \dot{x} = f(x,y,u), \qquad 0 = g(x,y,u)
+      \]
+      \vspace{-0.6em}
+      \begin{itemize}\setlength\itemsep{0pt}
+        \item $x$: estats dinàmics (angles, fluxos, controladors).
+        \item $y$: variables algebraiques (tensions, corrents).
+        \item $u$: entrades / consignes.
+      \end{itemize}
+      \begin{block}{Equilibri estacionari}
+        \vspace{-0.6em}
+        \[
+          \dot{x}=0 \;\Rightarrow\; f(x_0,y_0,u_0)=0,\; g(x_0,y_0,u_0)=0
+        \]
+        \vspace{-0.8em}
+
+        El PF dona $(y_0,u_0)$; la inicialització calcula $x_0$.
+      \end{block}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \scriptsize
+      \renewcommand{\arraystretch}{1.05}
+      \begin{tabular}{@{}p{2.0cm}p{2.3cm}p{2.5cm}@{}}
+        \toprule
+        \textbf{Element} & \textbf{Dinàmic en equilibri} & \textbf{PF equivalent} \\
+        \midrule
+        Oscil·lació & $P_m = P_e$ ($\dot\delta=0$) & $P_G$ especificada (PV/Slack) \\
+        AVR / excitació & $|V_t| \approx V_{\text{ref}}$ & $|V|$ fixa (PV), $Q$ dins límits \\
+        Governor & $P_m = P_{\text{ref}}$ & $P$ fixa \\
+        Xarxa & $I = YV$ (fasorial) & Balanç nodal $P,Q$ \\
+        Slack & Balanç real de freqüència & Barra $V\theta$, $P,Q$ lliures \\
+        \bottomrule
+      \end{tabular}
+      \vspace{0.1em}
+      \begin{alertblock}{Diferència clau}
+        En PF el slack és una referència matemàtica infinita; en dinàmica, inèrcia i controls de freqüència.
+      \end{alertblock}
+    \end{column}
+  \end{columns}
+\end{frame}
+% ============================================================
+\section{Inicialització dinàmica del generador síncron}
+% ============================================================
+
+\begin{frame}[shrink=5]{Inicialització dinàmica del generador síncron}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.56\textwidth}
+      \textbf{A partir del PF:} $\tilde{V}_t = |V_t|e^{j\theta_v}$, $P$, $Q$ (p.u.)
+      \begin{enumerate}\setlength\itemsep{0.1em}
+        \item \textbf{Corrent d'estàtor:}
+        $\;\tilde{I}_a = \left(\frac{P + jQ}{\tilde{V}_t}\right)^{\!*}$
+        \item \textbf{Eix $q$ i angle intern:}
+        $\;\tilde{E}_Q = \tilde{V}_t + (R_a + jX_q)\,\tilde{I}_a,\;\; \delta_0 = \angle \tilde{E}_Q$\\
+        {\scriptsize S'usa $X_q$ (no $X_d$): $\tilde{E}_Q$ defineix l'eix $q$; $X_d$ actua sobre el flux d'eix $d$.}
+        \item \textbf{Projeccions $dq$} (rotació amb $\delta_0$):
+        $V_{dq}= \tilde{V}_t e^{j(\pi/2-\delta_0)},\; I_{dq}= \tilde{I}_a e^{j(\pi/2-\delta_0)}$
+        \item \textbf{Excitació i consignes:}
+        $E_{fd0} = V_q + R_a I_q + X_d I_d,\; P_{m0}\simeq P$.
+        S'ajusta $V_{\text{ref}}$ per equilibrar l'AVR.
+      \end{enumerate}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \centering
+      \textbf{Diagrama fasorial (pols sortints)}\\[0.2em]
+      \resizebox{0.95\linewidth}{!}{%
+      \begin{tikzpicture}[>=Stealth, font=\sffamily\small]
+        % Eixos
+        \draw[->, thin, black!40] (-0.2,0) -- (4.8,0) node[right] {Re};
+        \draw[->, thin, black!40] (0,-0.2) -- (0,4.6) node[above] {Im};
+        % Angles de referència
+        \def\thv{25}
+        \def\del{48}
+        % Eixos dq (rotats)
+        \draw[->, thick, accent!80!black] (0,0) -- ({4.2*cos(\del)},{4.2*sin(\del)}) node[above right] {$q$};
+        \draw[->, thick, accent!80!black] (0,0) -- ({3.2*cos(\del+90)},{3.2*sin(\del+90)}) node[left] {$d$};
+        % Angle delta
+        \draw[->, thin] (1.2,0) arc[start angle=0,end angle=\del,radius=1.2];
+        \node at ({1.45*cos(\del/2)},{1.45*sin(\del/2)}) {$\delta_0$};
+        % Angle theta_v
+        \draw[->, thin, orange!80!black] (2.0,0) arc[start angle=0,end angle=\thv,radius=2.0];
+        \node[orange!80!black] at ({2.25*cos(\thv/2)},{2.25*sin(\thv/2)}) {$\theta_v$};
+        % Vt
+        \coordinate (Vt) at ({3.0*cos(\thv)},{3.0*sin(\thv)});
+        \draw[->, very thick, blue!70!black] (0,0) -- (Vt) node[midway, below right, yshift=-2pt] {$\tilde{V}_t$};
+        % Ia (lleugerament endarrerit)
+        \def\thi{5}
+        \coordinate (Ia) at ({2.2*cos(\thi)},{2.2*sin(\thi)});
+        \draw[->, very thick, green!50!black] (0,0) -- (Ia) node[midway, below] {$\tilde{I}_a$};
+        % jXq*Ia (aproximació, perpendicular a Ia cap a dalt/esquerra)
+        \coordinate (jXqIa) at ($(Vt)+({1.7*cos(\thi+90)},{1.7*sin(\thi+90)})$);
+        \draw[->, thick, red!70!black] (Vt) -- (jXqIa) node[midway, right, font=\scriptsize] {$jX_q\tilde{I}_a$};
+        % Eq
+        \draw[->, very thick, violet] (0,0) -- (jXqIa) node[above, xshift=2pt] {$\tilde{E}_Q$};
+        % Ra*Ia (petit, en direcció Ia)
+        \coordinate (RaIa) at ($(Vt)+({0.5*cos(\thi)},{0.5*sin(\thi)})$);
+        \draw[->, thick, gray!70!black] (Vt) -- (RaIa) node[below, font=\scriptsize, xshift=6pt] {$R_a\tilde{I}_a$};
+        % projecció Efd0 sobre eix q (indicativa)
+        \coordinate (Efd) at ({4.0*cos(\del)},{4.0*sin(\del)});
+        \draw[->, dashed, thick, accent!90!black] (0,0) -- (Efd) node[midway, above left, font=\scriptsize] {$E_{fd0}$ (eix $q$)};
+      \end{tikzpicture}%
+      }
+      \vspace{0.2em}
+      {\scriptsize $\delta_0$ és l'angle del rotor (eix $q$) respecte la referència.}
+    \end{column}
+  \end{columns}
+\end{frame}
+% ============================================================
+\section{Modelatge d'IBR (convertidors)}
+% ============================================================
+
+\begin{frame}{IBR en flux de potència estàtic}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.52\textwidth}
+      \textbf{Modelatge en PF}
+      \begin{itemize}
+        \item \textbf{Bus PQ:} $P, Q$ fixos (seguint consigna). Típic en planta FV/eòlica sense control de tensió local.
+        \item \textbf{Bus PV (mode PPC):} regula $|V|$ dins de límits de reactiva; requereix control de planta.
+      \end{itemize}
+
+      \vspace{0.4em}
+      \textbf{Capacitat limitada pel semiconductor}
+      \[
+        |S| = \sqrt{P^2 + Q^2} \le S_{\max} = |V|\, I_{\max}
+      \]
+      \[
+        \Rightarrow\quad Q_{\max}(P,|V|)=\sqrt{(|V|\,I_{\max})^2 - P^2}
+      \]
+      \begin{alertblock}{Implicació}
+        Si $|V|$ cau (forat de tensió), $S_{\max}$ cau i es perd marge de suport reactiu just quan més es necessita.
+      \end{alertblock}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \centering
+      \textbf{Corba de capabilitat (P-Q)}\\[0.2em]
+      \begin{tikzpicture}[scale=0.75, >=Stealth, font=\sffamily\small]
+        \draw[->, thin] (-2.6,0) -- (2.8,0) node[right] {$P$};
+        \draw[->, thin] (0,-2.6) -- (0,2.8) node[above] {$Q$};
+        % Cercle límit
+        \draw[thick, principal] (0,0) circle (2.2);
+        \node[principal, above right] at (1.55,1.55) {$|V|I_{\max}$};
+        % P nominal
+        \draw[dashed, black!50] (1.6,-2.4) -- (1.6,2.4) node[above, black!60] {$P_{nom}$};
+        % Qmax a Pnom
+        \pgfmathsetmacro{\qmax}{sqrt(2.2*2.2-1.6*1.6)}
+        \fill[accent!70!black] (1.6,\qmax) circle (2pt);
+        \fill[accent!70!black] (1.6,-\qmax) circle (2pt);
+        \draw[dotted, accent!70!black] (0,\qmax) -- (1.6,\qmax) -- (1.6,0);
+        \node[left, accent!70!black, font=\scriptsize] at (0,\qmax) {$Q_{\max}$};
+        % Zona reduïda amb baixa tensió
+        \draw[thick, red!70, dashed] (0,0) circle (1.4);
+        \node[red!70, font=\scriptsize, align=center] at (-1.0,-1.1) {$|V|$ baixa\\menys marge};
+      \end{tikzpicture}
+      \vspace{0.2em}
+      {\scriptsize A $P$ elevada, el marge de $Q$ es redueix.}
+    \end{column}
+  \end{columns}
+\end{frame}
+\begin{frame}[shrink=8]{Grid-Following (GFL) vs. Grid-Forming (GFM)}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.50\textwidth}
+      \textbf{GFL (segueix la xarxa)}
+      \begin{itemize}\setlength\itemsep{0.1em}
+        \item Font de \textbf{corrent} controlada; necessita xarxa formada.
+        \item Sincronització per \textbf{PLL}: $\theta_{\text{PLL},0} = \theta_v$.
+        \item Inicialització: $I_{d0}=P/|V_t|$, $I_{q0}=-Q/|V_t|$.
+        \item Prioritat de corrent reactiva en forats (FRT).
+      \end{itemize}
+      \vspace{0.2em}
+      \textbf{GFM (forma la xarxa)}
+      \begin{itemize}\setlength\itemsep{0.1em}
+        \item Font de \textbf{tensió} darrere d'impedància virtual $Z_v$.
+        \item Sincronització interna: llaç $P\!-\!f$ (droop) o VSM.
+        \item Inicialització anàloga a síncron:
+        $\tilde{E}_{\text{GFM},0} = \tilde{V}_t + (R_v + jX_v)\tilde{I}_a$.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \resizebox{\linewidth}{!}{%
+      \begin{tikzpicture}[
+        >=Stealth, font=\sffamily\tiny,
+        box/.style={draw, thick, rounded corners=2pt, fill=principal!6, minimum width=1.2cm, minimum height=0.55cm, align=center},
+        arr/.style={->, thick}
+      ]
+        % GFL
+        \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,3.2) {GFL};
+        \node[box] (pll) at (0,2.4) {PLL};
+        \node[box, right=0.5cm of pll] (idq) at (1.8,2.4) {Llaç\\$I_{dq}$};
+        \node[box, right=0.5cm of idq] (pwm1) at (3.6,2.4) {PWM\\inversor};
+        \node[box, above=0.35cm of idq] (pq1) at (1.8,3.2) {$P,Q$ ref};
+        \draw[arr] (pq1) -- (idq);
+        \draw[arr] (pll) -- node[above] {$\theta$} (idq);
+        \draw[arr] (idq) -- (pwm1);
+        \draw[arr] (pwm1.east) -- ++(0.4,0) node[right] {$i$};
+        \node[font=\tiny, below=0.1cm of pll] {mesura $v$};
+
+        % GFM
+        \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,1.1) {GFM};
+        \node[box, fill=accent!8] (droop) at (0,0.3) {$P\!-\!f$ / VSM};
+        \node[box, fill=accent!8, right=0.5cm of droop] (ev) at (1.8,0.3) {Llaç\\$V,f$};
+        \node[box, fill=accent!8, right=0.5cm of ev] (pwm2) at (3.6,0.3) {PWM\\inversor};
+        \node[box, above=0.35cm of ev, fill=accent!8] (ref2) at (1.8,1.1) {$P,V$ ref};
+        \draw[arr] (ref2) -- (ev);
+        \draw[arr] (droop) -- node[above] {$\theta,\omega$} (ev);
+        \draw[arr] (ev) -- (pwm2);
+        \draw[arr] (pwm2.east) -- ++(0.4,0) node[right] {$v$};
+        \node[font=\tiny, below=0.1cm of droop] {mesura $P$};
+      \end{tikzpicture}%
+      }
+      \vspace{0.2em}
+      \scriptsize
+      \renewcommand{\arraystretch}{1.05}
+      \begin{tabular}{@{}p{2.0cm}p{1.8cm}p{1.8cm}@{}}
+        \toprule
+        & \textbf{GFL} & \textbf{GFM} \\
+        \midrule
+        Naturalesa & Font de corrent & Font de tensió \\
+        Sincronització & PLL & $P\!-\!f$ / VSM \\
+        Inèrcia & No inherent & Sintètica \\
+        Xarxa feble & Risc PLL & Més robust \\
+        $I_{cc}$ & Limitada ($\sim$1.1 p.u.) & Limitada per control \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+\end{frame}
+% ============================================================
+\section{Fortalesa de xarxa (SCR) i inestabilitat del PLL}
+% ============================================================
+
+\begin{frame}[shrink=3]{Short-Circuit Ratio (SCR)}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.52\textwidth}
+      \textbf{Definició}
+      \[
+        \mathrm{SCR} = \frac{S_{cc}}{S_{\mathrm{IBR}}} = \frac{1}{|Z_{th,\mathrm{p.u.}}|}
+      \]
+      on $S_{cc}$ és la potència de curtcircuit al POI i $Z_{th}$ la impedància de Thévenin vista per l'IBR.
+
+      \vspace{0.3em}
+      \textbf{Classificació orientativa}
+      \begin{itemize}\setlength\itemsep{0.1em}
+        \item \textbf{Xarxa forta:} $\mathrm{SCR} > 3$
+        \item \textbf{Xarxa feble:} $2 \le \mathrm{SCR} \le 3$
+        \item \textbf{Xarxa molt feble:} $\mathrm{SCR} < 2$
+      \end{itemize}
+
+      \vspace{0.2em}
+      \begin{block}{Múltiples IBR (WSCR)}
+        Amb diversos convertidors propers, cal usar \emph{Weighted SCR} (WSCR) o ESCR per capturar interaccions.
+      \end{block}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \centering
+      \begin{tikzpicture}[
+        >=Stealth, font=\sffamily\scriptsize,
+        box/.style={draw, thick, rounded corners=2pt, fill=principal!6, minimum width=1.2cm, minimum height=0.7cm, align=center}
+      ]
+        \node[box] (grid) {Xarxa\\$E_{th}, Z_{th}$};
+        \node[box, right=1.2cm of grid, fill=accent!10, draw=accent!80!black] (ibr) {IBR\\$S_{IBR}$};
+        \draw[thick] (grid) -- node[above, font=\tiny] {POI} (ibr);
+        \draw[thick] ($(grid.east)!0.5!(ibr.west)$) -- ++(0,-0.5);
+        \node[below, font=\tiny, align=center] at ($(grid.east)!0.5!(ibr.west)+(0,-0.5)$) {$V_{POI}$};
+        % anotació
+        \node[below=1.0cm of $(grid)!0.5!(ibr)$, align=center, font=\scriptsize] {$Z_{th}\!\uparrow \;\Rightarrow\; S_{cc}\!\downarrow \;\Rightarrow\; \mathrm{SCR}\!\downarrow$};
+      \end{tikzpicture}
+
+      \vspace{0.4em}
+      \begin{alertblock}{Regla pràctica}
+        SCR baix $\Rightarrow$ més acoblament entre $V_{POI}$ i $I_{IBR}$, i control més difícil.
+      \end{alertblock}
+    \end{column}
+  \end{columns}
+\end{frame}
+\begin{frame}[shrink=5]{Mecanismes d'inestabilitat del PLL en xarxes febles}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.50\textwidth}
+      \textbf{Acoblament tensió--corrent al POI}
+      \[
+        \tilde{V}_{\mathrm{POI}} = \tilde{E}_{\mathrm{red}} + Z_{th}\,\tilde{I}_{\mathrm{IBR}}
+      \]
+      Amb xarxa feble ($Z_{th}$ gran), l'angle de $\tilde{V}_{POI}$ depèn fortament de $\tilde{I}_{IBR}$:
+      \[
+        \sin(\theta_v - \theta_{\mathrm{red}}) \approx \frac{P_{\mathrm{p.u.}}}{\mathrm{SCR}\cdot |V_{\mathrm{POI}}|\,|E_{\mathrm{red}}|}
+      \]
+      \vspace{-0.3em}
+      \begin{itemize}
+        \item \textbf{Realimentació positiva:} el PLL corregeix $\theta$ $\rightarrow$ canvia $I_{dq}$ $\rightarrow$ canvia $V_{POI}$ $\rightarrow$ el PLL torna a corregir (\emph{auto-sincronització}).
+        \item \textbf{Oscil·lacions subsíncrones:} $5$--$30$ Hz.
+        \item \textbf{Límit estàtic:} $P_{\max} \approx \mathrm{SCR}\cdot S_{\mathrm{IBR}}$.
+        \item \textbf{Pèrdua d'enganxament} (loss of synchronism) si es supera el marge.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \textbf{Corbes $P$--$V$ segons SCR}\\[-0.2em]
+      \begin{tikzpicture}
+        \begin{axis}[
+          width=\linewidth, height=5.2cm,
+          xlabel={$|V|$ (p.u.)}, ylabel={$P$ (p.u. base $S_{IBR}$)},
+          xmin=0, xmax=1.05, ymin=0, ymax=2.7,
+          grid=both, grid style={gray!20},
+          tick label style={font=\tiny}, label style={font=\scriptsize},
+          legend style={font=\tiny, at={(0.02,0.98)}, anchor=north west, draw=none, fill=white, fill opacity=0.8},
+          domain=0:1, samples=120,
+        ]
+          % P = SCR * V * sqrt(1-V^2)
+          \addplot[thick, blue!70!black] {1.0*x*sqrt(max(1-x^2,0))};
+          \addlegendentry{SCR = 1 (molt feble)}
+          \addplot[thick, orange!90!black] {2.0*x*sqrt(max(1-x^2,0))};
+          \addlegendentry{SCR = 2 (feble)}
+          \addplot[thick, green!60!black] {3.0*x*sqrt(max(1-x^2,0))};
+          \addlegendentry{SCR = 3}
+          \addplot[thick, purple!70!black] {5.0*x*sqrt(max(1-x^2,0))};
+          \addlegendentry{SCR = 5 (forta)}
+          % Punts de màxim
+          \addplot[only marks, mark=*, mark size=1.8pt, red] coordinates {(0.707,0.5) (0.707,1.0) (0.707,1.5) (0.707,2.5)};
+          % Zona inestable (a l'esquerra dels màxims)
+          \addplot[fill=red, fill opacity=0.08, draw=none, forget plot]
+            coordinates {(0,0) (0.707,0) (0.707,2.6) (0,2.6)} \closedcycle;
+          \node[red!70!black, font=\tiny, align=center] at (axis cs:0.32,2.2) {zona\\inestable};
+          % Punt d'operació exemple
+          \draw[dashed, gray] (axis cs:0,1.0) -- (axis cs:0.95,1.0);
+          \node[gray, font=\tiny, anchor=south west] at (axis cs:0.72,1.0) {$P_{op}$};
+        \end{axis}
+      \end{tikzpicture}
+      \vspace{0.1em}
+      {\scriptsize Com més baix l'SCR, menor el marge de potència transferible.}
+    \end{column}
+  \end{columns}
+\end{frame}
+\begin{frame}[shrink=2]{Solucions d'enginyeria}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.52\textwidth}
+      \textbf{Mitigacions per a operació GFL en xarxa feble}
+      \begin{itemize}\setlength\itemsep{0.1em}
+        \item \textbf{Ajust de l'ample de banda del PLL:} reduir-lo (p. ex. $< 10$ Hz) per disminuir la interacció amb la xarxa; compromís amb la velocitat de resposta.
+        \item \textbf{Limitació/gestió de potència activa:} reduir $P$ en condicions de SCR baix (respectar $P_{\max}\!\approx\!\mathrm{SCR}\cdot S_{\mathrm{IBR}}$).
+        \item \textbf{Control avançat:} \emph{grid-voltage feedforward}, amortiment actiu, PLL adaptatiu.
+      \end{itemize}
+      \vspace{0.2em}
+      \textbf{Reforç de la xarxa}
+      \begin{itemize}\setlength\itemsep{0.1em}
+        \item \textbf{Condensadors síncrons:} aporten inèrcia real i $S_{cc}$ (pugen l'SCR).
+        \item \textbf{STATCOM:} suport reactiu dinàmic ràpid, millora el perfil de tensió.
+        \item \textbf{Malla més forta:} noves línies/transformadors $\Rightarrow$ $Z_{th}\downarrow$.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \begin{block}{Transició a Grid-Forming (GFM)}
+        Els convertidors GFM estableixen la tensió/freqüència localment (no depenen de PLL per sincronitzar-se), oferint:
+        \begin{itemize}
+          \item millor comportament en SCR baix,
+          \item inèrcia sintètica i suport de freqüència,
+          \item capacitat de \emph{black start} (segons disseny).
+        \end{itemize}
+      \end{block}
+      \vspace{0.3em}
+      \begin{alertblock}{Criteri de disseny}
+        Avaluar l'SCR (i WSCR) al POI des de la fase de planificació; si $\mathrm{SCR}<3$, considerar reforç o control GFM.
+      \end{alertblock}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ============================================================
+% TANCAMENT
+% ============================================================
+{
+\setbeamercolor{background canvas}{bg=principal}
+\setbeamercolor{normal text}{fg=white}
+\begin{frame}[plain]
+  \centering
+  \color{white}
+  \vspace{1cm}
+  {\Huge \textbf{Gràcies}}\\[1em]
+  {\large Preguntes?}\\[2em]
+  {\small \texttt{correu@exemple.cat}}
+\end{frame}
+}
+
+\end{document}
