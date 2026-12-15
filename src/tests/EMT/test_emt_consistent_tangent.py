@@ -74,3 +74,28 @@ def test_consistent_tangent_restricts_hidden_constraint_and_seeds_derivative():
     projected = ProjectedEmtFloquetOperator(full, tangent.basis)
     expected = (1 - h) / (1 + h)
     np.testing.assert_allclose(projected.matvec(np.ones(1)), [expected], atol=1e-14)
+
+
+def test_tangent_is_invariant_to_algebraic_equation_scaling():
+    """Large limiter-like coefficients must not drop algebraic constraints."""
+    from types import SimpleNamespace
+    state = [_Var(k) for k in range(3)]
+    diff = [_Var(k+3, v) for k, v in enumerate(state)]
+    rng = np.random.default_rng(31)
+    k = np.eye(6) + .05*rng.normal(size=(6, 6))
+    mapping = rng.normal(size=(6, 3))
+    fz = .1*rng.normal(size=(3, 6))
+    fx = -np.diag([1., 2., 3.])
+    h = .01
+    problem = SimpleNamespace(get_states_number=lambda: 3, get_algebraic_var_number=lambda: 6,
+                              get_diff_vars=lambda: diff, get_state_vars=lambda: state)
+    for scales in (np.ones(6), np.logspace(-5, 8, 6)):
+        gz = scales[:, None]*k
+        gx = -gz@mapping
+        def jacobian(**kwargs):
+            return sparse.bmat([[sparse.csc_matrix(2/h*np.eye(3)-fx), sparse.csc_matrix(-fz)],
+                                [sparse.csc_matrix(gx), sparse.csc_matrix(gz)]], format='csc')
+        tangent = build_consistent_emt_tangent(problem, np.zeros((2, 9)), np.zeros((2, 9)),
+                                             np.array([0., h]), h, jacobian, np.empty(0), 0)
+        np.testing.assert_allclose(tangent.basis@tangent.basis.T, np.eye(3), atol=1e-12)
+        np.testing.assert_allclose(tangent.initial_derivative_map, fx+fz@mapping, atol=1e-10)

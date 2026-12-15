@@ -1,0 +1,75 @@
+{
+  "scope": "Loading through production dense SSA including left/right eigenvectors and participation factors; no time simulation or plotting",
+  "blas_threads": 1,
+  "timing_repetitions": 3,
+  "cache": "Existing process/disk JIT caches; not clean-install cold compilation",
+  "cases": [
+    {
+      "case": "IEEE39",
+      "load_s": 1.2227962729994033,
+      "model_setup_s": 0.031242635999660706,
+      "power_flow_s": 1.30009359900032,
+      "backends": {
+        "phasor": {
+          "variables": 736,
+          "construction_s": 0.6356920870002796,
+          "first_pipeline_s": 4.5632904850008345,
+          "pipeline_using_median_ssa_s": 4.573455548999846,
+          "median": {
+            "ssa_s": 1.383630954000182,
+            "matrix_s": 0.5289428460000636,
+            "eigensolve_and_postprocess_s": 0.8906237209994288
+          },
+          "samples": [
+            {
+              "ssa_s": 1.373465890001171,
+              "matrix_s": 0.5289428460000636,
+              "eigensolve_and_postprocess_s": 0.8445230440011073
+            },
+            {
+              "ssa_s": 1.383630954000182,
+              "matrix_s": 0.389928313999917,
+              "eigensolve_and_postprocess_s": 0.9937026400002651
+            },
+            {
+              "ssa_s": 1.4231259829994087,
+              "matrix_s": 0.53250226199998,
+              "eigensolve_and_postprocess_s": 0.8906237209994288
+            }
+          ],
+          "finite_modes": 80
+        },
+        "multilinear": {
+          "variables": 736,
+          "construction_s": 0.6151721009991888,
+          "first_pipeline_s": 4.2003628839993326,
+          "pipeline_using_median_ssa_s": 4.2003628839993326,
+          "median": {
+            "ssa_s": 1.0310582750007597,
+            "matrix_s": 0.13199651499962783,
+            "eigensolve_and_postprocess_s": 0.8754127600004722
+          },
+          "samples": [
+            {
+              "ssa_s": 1.0310582750007597,
+              "matrix_s": 0.15564551500028756,
+              "eigensolve_and_postprocess_s": 0.8754127600004722
+            },
+            {
+              "ssa_s": 1.080508588000157,
+              "matrix_s": 0.12884311999914644,
+              "eigensolve_and_postprocess_s": 0.9516654680010106
+            },
+            {
+              "ssa_s": 1.0020704029993794,
+              "matrix_s": 0.13199651499962783,
+              "eigensolve_and_postprocess_s": 0.8700738879997516
+            }
+          ],
+          "finite_modes": 80
+        }
+      },
+      "matched_eigenvalue_max_abs_error": 6.550568055177997e-07
+    }
+  ]
+}

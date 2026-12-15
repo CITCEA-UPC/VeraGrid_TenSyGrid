@@ -23,9 +23,23 @@ from VeraGridEngine.Simulations.EMT.problems.emt_problem_dae import EmtProblemDa
 from VeraGridEngine.Simulations.EMT.solvers.structural_compiled_solver import StructuralCompiledWarmupPolicy
 from VeraGridEngine.Simulations.Rms.problems.rms_problem_phasor import RmsProblemPhasor
 from VeraGridEngine.Simulations.Rms.rms_options import RmsOptions
-from VeraGridEngine.Simulations.Rms.numerical.trapezoidal import TrapezoidalImplicitIntegration
+from VeraGridEngine.Simulations.Rms.numerical.back_euler_fx import BackEulerImplicitIntegration
 from VeraGridEngine.enumerations import EmtInitializationMethod, EmtSolverTypes, DynamicIntegrationMethod, RmsInitializationMethod
 from demo_consortium.cases import build_case
+from demo_consortium.audit import audit_model
+
+
+class DemoRmsProblem(RmsProblemPhasor):
+    """Rectangular RMS problem for local models without manufacturer runtimes.
+
+    The shared BE integrator calls this optional post-acceptance interface; the
+    current phasor base does not supply it. These demos have no external runtime.
+    """
+    __slots__ = ()
+
+    def resolve_manufacturer_native_boundary(self, t: float, x: np.ndarray) -> None:
+        """No external manufacturer controller exists to advance in this case."""
+        return None
 
 
 def make_problem(grid, pf, emt: bool, duration: float, step: float):
@@ -39,18 +53,17 @@ def make_problem(grid, pf, emt: bool, duration: float, step: float):
         return EmtProblemDae(grid=grid, options=options, pf_results=pf, pf_results_3ph=None)
     options = RmsOptions(time_step=step, simulation_time=duration, tolerance=1e-8,
                          initialization_method=RmsInitializationMethod.Explicit, verbose=0)
-    return RmsProblemPhasor(grid=grid, options=options, pf_results=pf)
+    return DemoRmsProblem(grid=grid, options=options, pf_results=pf)
 
 
 def integrate(problem, emt: bool, duration: float, step: float):
-    """Use native trapezoidal integration for smooth averaged EMT and RMS models."""
+    """Use trapezoidal EMT and backward-Euler RMS to damp algebraic event chatter."""
     if emt:
         solver = build_emt_solver(problem.options, problem, 0., duration, step,
                                  method=DynamicIntegrationMethod.DaeTrapezoidal)
         t, x, _, initialized, converged = solver.simulate()
     else:
-        solver = TrapezoidalImplicitIntegration(problem, 0., duration, step, 50, 1e-8,
-                                                use_fd_jacobian=False)
+        solver = BackEulerImplicitIntegration(problem, 0., duration, step, 50, 1e-8)
         t, x, initialized, converged = solver.simulate()
     return t, x, bool(initialized), bool(converged)
 
@@ -155,8 +168,10 @@ def run_case(case: str, emt: bool, duration: float, step: float, output_root: Pa
         power_flow_converged=bool(pf.converged), initialized=initialized, converged=converged,
         finite=finite, initial_algebraic_residual=residual, final_time=float(t[-1]),
         step_seconds=step, requested_duration_seconds=duration, event_time=event_time,
+        integration_method='trapezoidal' if emt else 'backward_euler',
         event='first load active conductance +2%', samples=len(t), variables=x.shape[1],
         setup_seconds=setup, solve_seconds=perf_counter()-started, valid=valid)
+    summary['source_model_audits'] = {g.name: audit_model(g.emt_model if emt else g.rms_model) for g in grid.generators}
     for generator in grid.generators:
         c, s = signals[f'{generator.name}:cos'], signals[f'{generator.name}:sin']
         summary[f'{generator.name}:max_trig_manifold_error'] = float(np.max(abs(c*c+s*s-1)))

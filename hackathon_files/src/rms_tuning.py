@@ -35,7 +35,7 @@ from hackathon_files.src.rms_controllers import (ControllerBlock, ControllerMode
                                            controller_parameters, controller_modes)
 from .rms_sensitivity import (build_parameterized_state_matrix, evaluate_state_matrix,
                               state_matrix_derivative, eigenvalue_sensitivities, equilibrium_residual,
-                              symbolic_state_matrices)
+                              symbolic_state_matrices, evaluate_state_matrices)
 
 
 @dataclass(frozen=True)
@@ -597,9 +597,8 @@ class RmsTuner(ABC):
             raise TypeError('Expected the current TunableGrid')
         descriptor = bool(grid.problem.get_diff_var_number())
         parameterized = AnalysisCapability(
-            not descriptor,
-            'Native descriptor models need parameterized A(p) and E(p); '
-            'symbolic matrices, overrides and analytic sensitivities are not implemented.'
+            True,
+            'Descriptor models provide the unreduced pencil A(p), E(p).'
             if descriptor else
             'Semi-explicit DAE supported; reduction and equilibrium checks still apply.',
         )
@@ -612,7 +611,8 @@ class RmsTuner(ABC):
             ),
             'symbolic_state_matrices': parameterized,
             'parameter_overrides': parameterized,
-            'analytic_sensitivities': parameterized,
+            'analytic_sensitivities': (AnalysisCapability(False, 'Descriptor analytic sensitivities are not implemented.')
+                                       if descriptor else parameterized),
             'full_trials': AnalysisCapability(
                 has_trials,
                 f'Trial session attached; {grid.tests_used} of {grid.max_test_tunings} trials used.'
@@ -669,7 +669,7 @@ class RmsTuner(ABC):
         """Return native symbolic fx/fy/gx/gy blocks and editable parameter symbols.
 
         State/algebraic values and noneditable parameters are fixed at the
-        initialized operating point. Supports semi-explicit DAEs only.
+        initialized operating point.
         """
         return build_parameterized_state_matrix(grid)
 
@@ -681,7 +681,7 @@ class RmsTuner(ABC):
         numerical A returned by get_state_matrix(). Entries are native VeraGrid
         expressions supporting get_vars(), subs(), diff() and eval_uid(). Only
         permitted controls remain symbolic at the frozen operating point.
-        Native descriptor models are not yet supported by this symbolic helper.
+        For descriptor models E can also depend on the editable parameters.
         Inspection uses no tuning trials and does not check equilibrium under
         changed controls; use get_equilibrium_residual() before evaluation.
         """
@@ -690,6 +690,10 @@ class RmsTuner(ABC):
     def evaluate_state_matrix(self, grid: TunableGrid, values=None, **options) -> np.ndarray:
         """Evaluate A at proposed controls, constructing symbolic blocks internally."""
         return evaluate_state_matrix(build_parameterized_state_matrix(grid), values, **options)
+
+    def evaluate_state_matrices(self, grid: TunableGrid, values=None, **options) -> dict:
+        """Evaluate unreduced A(p) and E(p) together for generalized eigenanalysis."""
+        return evaluate_state_matrices(build_parameterized_state_matrix(grid), values, **options)
 
     def get_state_matrix_derivative(self, grid: TunableGrid, parameter, values=None, **options) -> np.ndarray:
         """Return analytic dA/dparameter at the grid's initialized operating point."""
@@ -708,9 +712,9 @@ class RmsTuner(ABC):
     ) -> np.ndarray:
         """Return numerical A directly from a grid.
 
-        Semi-explicit TunableGrid models support parameter overrides and
-        equilibrium-check options. Native descriptor models without overrides
-        use modal analysis and return unreduced A with E in its snapshot.
+        TunableGrid models support parameter overrides and equilibrium checks.
+        Descriptor models return unreduced A; use evaluate_state_matrices()
+        to obtain the matching E under the same overrides.
         Raw grids and modal snapshots use native SSA without parameter overrides;
         descriptor snapshots also provide mass_matrix for E delta_z_dot = A delta_z.
         """

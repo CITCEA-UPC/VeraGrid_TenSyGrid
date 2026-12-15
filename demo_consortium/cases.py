@@ -15,7 +15,7 @@ from VeraGridEngine.enumerations import ShuntConnectionType
 from demo_consortium.models import source_model, impedance_load_rms
 
 
-def build_case(case: str, emt: bool, limiter: bool = False, command: float | None = None):
+def build_case(case: str, emt: bool, limiter: bool = False, command: float | None = None, hard_reference: bool = False):
     """Return a fresh grid, its PF operating point and the inverter identity."""
     root = Path(__file__).resolve().parents[1]
     paths = {'ieee9': 'hackathon_files/grids/ieee9_rms_transformers.veragrid',
@@ -45,7 +45,7 @@ def build_case(case: str, emt: bool, limiter: bool = False, command: float | Non
         generator.is_controlled = True
         model = source_model(grid.var_factory, generator.name.replace(' ', '_'), complex(pf.voltage[index]), power,
                              rating, grid.Sbase, grid.fBase, generator is inverter, emt,
-                             limiter and generator is inverter, command if generator is inverter else None)
+                             limiter and generator is inverter, command if generator is inverter else None, hard_reference)
         if emt:
             set_emt_model(generator, model, grid.var_factory)
         else:

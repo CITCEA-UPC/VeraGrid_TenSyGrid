@@ -291,7 +291,8 @@ class SimulationsMain(TimeEventsMain):
 
         self.ui.rms_problem_comboBox.setModel(
             gf.ComboModel(enum_values=[RmsProblemTypes.PowerBalance,
-                                       RmsProblemTypes.PowerBalanceVectorized],
+                                       RmsProblemTypes.PowerBalanceVectorized,
+                                       RmsProblemTypes.CurrentBalance],
                           translate=self.tr)
 
         )

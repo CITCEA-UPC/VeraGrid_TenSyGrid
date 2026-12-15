@@ -298,6 +298,8 @@ def get_genqec_phasor(vfactory: VarFactory, name: str = "GENQEC phasor RMS templ
             Vq: (Vm_init * sym.cos(Va_init - delta)),
             Id: (Pg * Vd + Qg * Vq) / (Vd ** 2 + Vq ** 2),
             Iq: (Pg * Vq - Qg * Vd) / (Vd ** 2 + Vq ** 2),
+            Irg: Id * sin_delta + Iq * cos_delta,
+            Iig: -Id * cos_delta + Iq * sin_delta,
             V_dag: (Vd + Id * Ra - Iq * Xl),
             V_qag: (Vq + Iq * Ra + Id * Xl),
             V_qag_aux: V_qag,

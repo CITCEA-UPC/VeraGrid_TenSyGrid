@@ -6,8 +6,8 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.sparse import csc_matrix
 
-from VeraGridEngine.Simulations.Rms.problems.rms_problem_dae import RmsProblemDae
-from VeraGridEngine.Utils.Sparse.csc import pack_4_by_4_scipy
+from VeraGridEngine.Simulations.Rms.problems.rms_problem_template import RmsProblemTemplate
+from VeraGridEngine.Simulations.Rms.jacobian_assembler import JacobianAssembler
 from VeraGridEngine.basic_structures import Vec, Mat
 
 
@@ -26,17 +26,18 @@ class MidpointImplicitIntegration:
         "tol",
         "dx0_init",
         "use_fd_jacobian",
+        "_jacobian_assembler",
     )
 
     def __init__(self,
-                 problem: RmsProblemDae,
+                 problem: RmsProblemTemplate,
                  t0: float,
                  t_end: float,
                  h: float,
                  max_iter: int,
                  tolerance: float = 1e-7,
                  dx0_init: Vec | None = None,
-                 use_fd_jacobian: bool = True) -> None:
+                 use_fd_jacobian: bool = False) -> None:
         self.problem = problem
         self.t0 = t0
         self.h = h
@@ -47,42 +48,51 @@ class MidpointImplicitIntegration:
         self.tol = tolerance
         self.dx0_init = dx0_init
         self.use_fd_jacobian = use_fd_jacobian
+        self._jacobian_assembler: JacobianAssembler = JacobianAssembler()
 
-    def _rhs_implicit(self,
-                      x_new: Vec,
-                      x_prev: Vec,
-                      dx: Vec,
-                      h: float) -> tuple[Vec, Vec]:
-        x_mid = 0.5 * (x_new + x_prev)
-        f_algeb = self.problem.rhs_algebraic(x_mid, dx)
+    def _rhs_implicit(self, x_new: Vec, x_prev: Vec, dx: Vec, h: float) -> tuple[Vec, Vec]:
+        """Evaluate the midpoint residual from raw problem equations.
 
-        if self.problem.get_states_number() > 0:
-            f_state = self.problem.rhs_state(x_mid, dx)
-            f_state_update = x_new[:self.problem.get_states_number()] - x_prev[:self.problem.get_states_number()] - h * f_state
-            return np.r_[f_state_update, f_algeb], x_mid
+        :param x_new: Candidate endpoint.
+        :param x_prev: Previous accepted endpoint.
+        :param dx: Candidate derivative inputs.
+        :param h: Local step size.
+        :return: Discretized residual and midpoint evaluation coordinates.
+        """
+        x_mid: Vec = 0.5 * (x_new + x_prev)
+        residual: Vec = self.problem.evaluate_equations(x_mid, dx).copy()
+        n_states: int = self.problem.get_states_number()
+        residual[:n_states] = x_new[:n_states] - x_prev[:n_states] - h * residual[:n_states]
+        return residual, x_mid
 
-        return f_algeb, x_mid
+    def _jacobian_implicit(self, values: Vec, dx: Vec, h: float) -> sp.csc_matrix:
+        """Assemble the midpoint Newton matrix from independent problem blocks.
 
-    def _jacobian_implicit(self,
-                           x_mid: Vec,
-                           dx: Vec,
-                           h: float) -> sp.csc_matrix:
-        if self.problem.get_states_number() == 0:
-            j22: sp.csc_matrix = self.problem.get_j22(x_mid, dx, h)
-            return 0.5 * j22
-
-        j11_val: csc_matrix = self.problem.get_j11(x_mid, dx, h)
-        j12_val: csc_matrix = self.problem.get_j12(x_mid, dx, h)
-        j21_val: csc_matrix = self.problem.get_j21(x_mid, dx, h)
-        j22_val: csc_matrix = self.problem.get_j22(x_mid, dx, h)
-
-        I = sp.eye(m=self.problem.get_states_number(), n=self.problem.get_states_number())
-        j11: sp.csc_matrix = (I - 0.5 * h * j11_val).tocsc()
-        j12: sp.csc_matrix = -0.5 * h * j12_val
-        j21: sp.csc_matrix = 0.5 * j21_val
-        j22: sp.csc_matrix = 0.5 * j22_val
-
-        return pack_4_by_4_scipy(j11, j12, j21, j22)
+        :param values: Coordinates used to evaluate the raw equations.
+        :param dx: Independent derivative inputs.
+        :param h: Local step size.
+        :return: Fully discretized Newton matrix.
+        """
+        n_states: int = self.problem.get_states_number()
+        if self.problem.get_diff_var_number():
+            if not self.problem.supports_derivative_jacobian_partials():
+                raise ValueError("Analytic midpoint requires independent derivative partials")
+            else:
+                pass
+            bases: np.ndarray = self.problem.get_diff_var_base_indices()
+            orders: np.ndarray = self.problem.get_diff_var_orders()
+            chain: sp.csc_matrix = sp.csc_matrix(
+                (h ** (-orders.astype(float)), (np.arange(bases.size), bases)),
+                shape=(bases.size, self.problem.get_all_vars_number()))
+            partials = self.problem.evaluate_jacobian_partials(values, dx)
+            return self._jacobian_assembler.assemble_jacobian_midpoint_partials(
+                n_states, h, *partials, chain)
+        else:
+            blocks = self.problem.evaluate_jacobian_blocks(values, dx, h)
+            if n_states == 0:
+                return (0.5 * blocks[3]).tocsc()
+            else:
+                return self._jacobian_assembler.assemble_jacobian_midpoint_blocks(n_states, h, *blocks)
 
     def _jacobian_fd(self,
                      x_new: Vec,
@@ -195,7 +205,8 @@ class MidpointImplicitIntegration:
                             well_initialized = False
 
                         if not substep_converged:
-                            if self.use_fd_jacobian:
+                            if (self.use_fd_jacobian or (self.problem.get_diff_var_number()
+                                    and not self.problem.supports_derivative_jacobian_partials())):
                                 Jf = self._jacobian_fd(x_new, x_prev, dx_last, h_eff, rhs)
                             else:
                                 Jf = self._jacobian_implicit(x_mid, dx, h_eff)

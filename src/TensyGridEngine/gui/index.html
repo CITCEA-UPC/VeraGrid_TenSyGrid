@@ -1114,10 +1114,13 @@
     }
 
     async function loadResults() {
+      const container = document.getElementById('results-list');
       try {
         const res = await fetch('/api/results');
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
         const results = await res.json();
-        const container = document.getElementById('results-list');
 
         if (results.length === 0) {
           container.innerHTML = `
@@ -1161,6 +1164,12 @@
         }).join('');
       } catch (e) {
         console.error('Error loading results:', e);
+        container.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-text">Could not load results</div>
+            <div class="empty-state-hint">Reload the page to try again</div>
+          </div>
+        `;
       }
     }
 

@@ -913,8 +913,11 @@ def ExciterBuild(vfactory: VarFactory, name: str = "Exciter RMS template", hard_
         event_dict=events_dict,
         init_eqs={
             Vf: inputs[0],
-            y_subexciter1: inputs[0] * (1 / sym.f_exc(inputs[0] * parameters["Kc"].value / y_subexciter1)),
-            # y_subexciter1: inputs[0] * (1 / sym.f_exc(inputs[0] * parameters["Kc"].value / y_subexciter1)),
+            # At initialization Vf = IRPu. With this model's fixed Kc=0.1,
+            # In=Kc/(1+0.577*Kc) lies on f_exc(In)=1-0.577*In.
+            # Solve Vf=Ve*f_exc(Kc*IRPu/Ve) exactly instead of starting
+            # a scalar iteration in the rectifier's zero-output region.
+            y_subexciter1: inputs[0] * (1 + 0.577 * parameters["Kc"].value),
             # Ve: sym.hard_sat(y_subexciter1, VeMinPu, Const(1000)),
             # Sx: (sym.exp(BEx * (Ve - Se_threshold)) - Const(1)) * sym.heaviside(Ve - Se_threshold),
             VeMaxPu: (VfeMaxPu - inputs[0] * parameters["Kd"].value) / (

@@ -10,7 +10,7 @@ import threading
 
 PACKAGE_PARENT = '..'
 SCRIPT_DIR = os.path.dirname(os.path.realpath(os.path.join(os.getcwd(), os.path.expanduser(__file__))))
-sys.path.append(os.path.normpath(os.path.join(SCRIPT_DIR, PACKAGE_PARENT)))
+sys.path.insert(0, os.path.normpath(os.path.join(SCRIPT_DIR, PACKAGE_PARENT)))
 from VeraGrid.__version__ import about_msg
 
 # NOTE: For some reason I cannot begin to comprehend, the activation fails on windows if called before the GUI...
@@ -47,5 +47,10 @@ if __name__ == "__main__":
     # Set the application style to the clear theme
     os.environ["QT_QUICK_CONTROLS_STYLE"] = "Basic"
     # os.environ["QT_QPA_PLATFORMTHEME"] = "qt5ct"  # this forces QT-only menus and look and feel
+    # The Linux OpenCV wheel can select its bundled Qt plugin, which is
+    # incompatible with the PySide6 application. Let PySide6 select its own.
+    plugin_path = os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH", "")
+    if "cv2" in plugin_path.split(os.sep):
+        os.environ.pop("QT_QPA_PLATFORM_PLUGIN_PATH", None)
     threading.stack_size(134217728)
     runVeraGrid()

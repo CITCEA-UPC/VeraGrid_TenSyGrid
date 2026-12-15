@@ -1,0 +1,127 @@
+{
+  "runs": [
+    {
+      "warmup": true,
+      "timings": {
+        "phasor_numba": {
+          "construction_s": 1.739443875001598,
+          "first_descriptor_s": 1.4861491800002113,
+          "warm_descriptor_s": 0.00062012749913265,
+          "dense_conversion_s": 0.003103653998550726,
+          "eigensolve_s": 5.826727129999199,
+          "total_s": 9.055423838999559
+        },
+        "ml_refresh": {
+          "construction_s": 0.968453732002672,
+          "first_descriptor_s": 0.39914805999796954,
+          "warm_descriptor_s": 8.686749788466841e-05,
+          "dense_conversion_s": 0.0033278449991485104,
+          "eigensolve_s": 6.536756909998076,
+          "total_s": 7.907686546997866
+        }
+      },
+      "variables": 1766,
+      "finite_modes": 260,
+      "E_error": 0.0,
+      "A_error": 2.842170943040401e-14,
+      "finite_mode_error": 1.0482027722944764e-06
+    },
+    {
+      "warmup": false,
+      "timings": {
+        "ml_refresh": {
+          "construction_s": 1.2435454789992946,
+          "first_descriptor_s": 0.28320763200099464,
+          "warm_descriptor_s": 6.544250027218368e-05,
+          "dense_conversion_s": 0.00603030700222007,
+          "eigensolve_s": 5.904663229997823,
+          "total_s": 7.437446648000332
+        },
+        "phasor_numba": {
+          "construction_s": 1.7640346150001278,
+          "first_descriptor_s": 1.381479275001766,
+          "warm_descriptor_s": 0.000636863500403706,
+          "dense_conversion_s": 0.003275434999522986,
+          "eigensolve_s": 5.9608558129984885,
+          "total_s": 9.109645137999905
+        }
+      },
+      "variables": 1766,
+      "finite_modes": 260,
+      "E_error": 0.0,
+      "A_error": 2.842170943040401e-14,
+      "finite_mode_error": 1.0482027722944764e-06
+    },
+    {
+      "warmup": false,
+      "timings": {
+        "phasor_numba": {
+          "construction_s": 1.836815964001289,
+          "first_descriptor_s": 1.5878307970015157,
+          "warm_descriptor_s": 0.0006749844997102628,
+          "dense_conversion_s": 0.006523759999254253,
+          "eigensolve_s": 5.645275186001527,
+          "total_s": 9.076445707003586
+        },
+        "ml_refresh": {
+          "construction_s": 0.970673647003423,
+          "first_descriptor_s": 0.28177843400044367,
+          "warm_descriptor_s": 6.745149948983453e-05,
+          "dense_conversion_s": 0.004112712998903589,
+          "eigensolve_s": 6.3375148009981785,
+          "total_s": 7.594079595000949
+        }
+      },
+      "variables": 1766,
+      "finite_modes": 260,
+      "E_error": 0.0,
+      "A_error": 2.842170943040401e-14,
+      "finite_mode_error": 1.0482027722944764e-06
+    },
+    {
+      "warmup": false,
+      "timings": {
+        "ml_refresh": {
+          "construction_s": 1.1981609470021795,
+          "first_descriptor_s": 0.31007008999949903,
+          "warm_descriptor_s": 6.87789997755317e-05,
+          "dense_conversion_s": 0.004811681999854045,
+          "eigensolve_s": 6.177394727998035,
+          "total_s": 7.690437446999567
+        },
+        "phasor_numba": {
+          "construction_s": 1.4645039540009748,
+          "first_descriptor_s": 1.3973030529996322,
+          "warm_descriptor_s": 0.0006499675000668503,
+          "dense_conversion_s": 0.004925074001221219,
+          "eigensolve_s": 6.327536603999761,
+          "total_s": 9.194268685001589
+        }
+      },
+      "variables": 1766,
+      "finite_modes": 260,
+      "E_error": 0.0,
+      "A_error": 2.842170943040401e-14,
+      "finite_mode_error": 1.0482027722944764e-06
+    }
+  ],
+  "shared_grid_and_power_flow_s": 2.8009605480001483,
+  "medians": {
+    "phasor_numba": {
+      "construction_s": 1.7640346150001278,
+      "first_descriptor_s": 1.3973030529996322,
+      "warm_descriptor_s": 0.0006499675000668503,
+      "dense_conversion_s": 0.004925074001221219,
+      "eigensolve_s": 5.9608558129984885,
+      "total_s": 9.109645137999905
+    },
+    "ml_refresh": {
+      "construction_s": 1.1981609470021795,
+      "first_descriptor_s": 0.28320763200099464,
+      "warm_descriptor_s": 6.745149948983453e-05,
+      "dense_conversion_s": 0.004811681999854045,
+      "eigensolve_s": 6.177394727998035,
+      "total_s": 7.594079595000949
+    }
+  }
+}

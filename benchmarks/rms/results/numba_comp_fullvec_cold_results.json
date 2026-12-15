@@ -1,0 +1,90 @@
+{
+  "backend": "fullvec",
+  "engine": "/home/pablo/Desktop/eroots/VeraGrid/src/VeraGridEngine/api.py",
+  "head": "7ec7fd3455afa2bf6272c9bd338683543fd51d4e",
+  "fixture_sha256": "4360e84ac945bbf13860f68a5180d429cc30203f369995838a503419aa01142a",
+  "runs": [
+    {
+      "warmup": true,
+      "preparation_s": 167.03882502399938,
+      "worker_compilation_s": 0.0,
+      "rhs_s": 0.0001626724100060528,
+      "rhs_samples_s": [
+        0.00016390050001064083,
+        0.0001480250100212288,
+        0.0001626724100060528,
+        0.00018818411001120694,
+        0.00013803502999508056,
+        0.00017815537001297343,
+        0.00013808723000693134
+      ],
+      "simulation_s": 0.09124529500331846,
+      "variables": 2070,
+      "derivatives": 300,
+      "initial_residual": 5.455387253050503e-10,
+      "rhs_reference_error": 1.1102230246251565e-15,
+      "newton_directional_fd_error": 2.3555344341730233e-07,
+      "solver_timers_s": {
+        "jacobian_time": 0.0002980232238769531,
+        "rhs_time": 0.031616926193237305,
+        "lag_update_time": 0.0004153251647949219,
+        "linear_solver_time": 0.03405165672302246,
+        "initial_step_time": 0.0,
+        "rhs_algeb_time": 0.0,
+        "rhs_state_time": 0.0,
+        "rhs_evaluation_time": 0.03136158100460307,
+        "jacobian_blocks_time": 0.0001897349975479301,
+        "jac_j11_time": 0.0,
+        "jac_j12_time": 0.0,
+        "jac_j21_time": 0.0,
+        "jac_j22_time": 0.0
+      },
+      "jacobians": 1,
+      "factor_reuse_hits": 142
+    },
+    {
+      "warmup": false,
+      "preparation_s": 15.287201297000138,
+      "worker_compilation_s": 0.0,
+      "rhs_s": 0.00015072587000759086,
+      "rhs_samples_s": [
+        0.00017608818998269272,
+        0.00013571741001214833,
+        0.00016023985997890122,
+        0.0001342003600075259,
+        0.00012984412001969758,
+        0.00015072587000759086,
+        0.00016840864002006127
+      ],
+      "simulation_s": 0.11132688899670029,
+      "variables": 2070,
+      "derivatives": 300,
+      "initial_residual": 5.455387253050503e-10,
+      "rhs_reference_error": 1.1102230246251565e-15,
+      "newton_directional_fd_error": 2.3555344341730233e-07,
+      "solver_timers_s": {
+        "jacobian_time": 0.0004150867462158203,
+        "rhs_time": 0.03947186470031738,
+        "lag_update_time": 0.0005533695220947266,
+        "linear_solver_time": 0.03576970100402832,
+        "initial_step_time": 0.0,
+        "rhs_algeb_time": 0.0,
+        "rhs_state_time": 0.0,
+        "rhs_evaluation_time": 0.03915378399688052,
+        "jacobian_blocks_time": 0.00018183000065619126,
+        "jac_j11_time": 0.0,
+        "jac_j12_time": 0.0,
+        "jac_j21_time": 0.0,
+        "jac_j22_time": 0.0
+      },
+      "jacobians": 1,
+      "factor_reuse_hits": 142
+    }
+  ],
+  "integration_policy": "Upstream shared Newton with native API dispatch for scalar/fullvec; local optimized Backward Euler for ML. Same h/tolerance/event; solver reuse differs.",
+  "medians": {
+    "preparation_s": 15.287201297000138,
+    "rhs_s": 0.00015072587000759086,
+    "simulation_s": 0.11132688899670029
+  }
+}

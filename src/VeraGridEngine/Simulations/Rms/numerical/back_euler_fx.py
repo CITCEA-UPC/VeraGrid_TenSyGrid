@@ -8,14 +8,15 @@ import scipy.sparse as sp
 from scipy.sparse import csc_matrix
 from collections.abc import Callable
 
-from VeraGridEngine.Simulations.Rms.problems.rms_problem_dae import RmsProblemDae
 from VeraGridEngine.Simulations.Rms.problems.rms_problem_template import (
+    RmsProblemTemplate,
     project_initial_algebraic_state,
     solve_rms_newton_correction,
 )
-from VeraGridEngine.Simulations.Rms.numerical.implicit_jacobian_assembler import ImplicitJacobianAssembler
+from VeraGridEngine.Simulations.Rms.jacobian_assembler import JacobianAssembler
 from VeraGridEngine.Utils.NumericalMethods.external_sparse_solver_interface import SparseLinearSolverBackendProvider
 from VeraGridEngine.basic_structures import Vec, Mat
+from VeraGridEngine.Utils.NumericalMethods.ml_auxiliary_noise import MlAuxiliaryNoise
 
 
 class BackEulerImplicitIntegration:
@@ -35,24 +36,27 @@ class BackEulerImplicitIntegration:
         "_sparse_solver_backend_provider",
         "_jacobian_assembler",
         "_timings",
+        "ml_auxiliary_noise",
     )
 
     def __init__(self,
-                 problem: RmsProblemDae,
+                 problem: RmsProblemTemplate,
                  t0: float,
                  t_end: float,
                  h: float,
                  max_iter: int,
                  tolerance: float = 1e-7,
                  cancel_checker: Callable[[], bool] | None = None,
-                 sparse_solver_backend_provider: SparseLinearSolverBackendProvider | None = None) -> None:
+                 sparse_solver_backend_provider: SparseLinearSolverBackendProvider | None = None,
+                 ml_auxiliary_noise: float = 1e-3,
+                 ml_auxiliary_seed: int | None = 0) -> None:
         """
         Initializes an object to solve a given DAE (Differential-Algebraic Equation) problem using numerical
         methods. This constructor sets up the time grid and prepares storage for results.
 
         :param problem: The DAE solver problem instance containing the system equations and other solver
             configurations.
-        :type problem: RmsProblemDae
+        :type problem: RmsProblemTemplate
         :param t0: The initial time of the simulation.
         :type t0: float
         :param t_end: The final time of the simulation.
@@ -66,6 +70,8 @@ class BackEulerImplicitIntegration:
         :type tolerance: float
         :param cancel_checker: Optional cancellation callback checked at each macro time step.
         :type cancel_checker: Callable[[], bool] | None
+        :param ml_auxiliary_noise: Gaussian scale for ML auxiliary guesses each local step; zero disables.
+        :param ml_auxiliary_seed: Reproducible random stream seed, or None.
         :param sparse_solver_backend_provider: Sparse LU provider for the Newton corrections; None keeps SciPy spsolve.
         :type sparse_solver_backend_provider: SparseLinearSolverBackendProvider | None
         :return: None
@@ -75,7 +81,7 @@ class BackEulerImplicitIntegration:
         # if not problem.is_initialized():
         #     raise Exception('Problem is not initialized')
 
-        self.problem: RmsProblemDae = problem
+        self.problem: RmsProblemTemplate = problem
         self.t0: float = t0
         self.h: float = h
         self.max_iter_0: int = max_iter
@@ -86,7 +92,10 @@ class BackEulerImplicitIntegration:
         self._cancel_checker: Callable[[], bool] | None = cancel_checker
         self._sparse_solver_backend_provider: SparseLinearSolverBackendProvider | None = sparse_solver_backend_provider
         # The implicit Jacobian is assembled on a packed pattern reused across Newton corrections.
-        self._jacobian_assembler: ImplicitJacobianAssembler = ImplicitJacobianAssembler()
+        self._jacobian_assembler: JacobianAssembler = JacobianAssembler()
+        self.ml_auxiliary_noise: MlAuxiliaryNoise = MlAuxiliaryNoise(
+            problem.algebraic_vars, problem.uid2idx_vars,
+            ml_auxiliary_noise if problem.options.use_noise else 0., ml_auxiliary_seed)
 
     def _rhs_implicit(self,
                       x: Vec,
@@ -100,65 +109,41 @@ class BackEulerImplicitIntegration:
         :param xn:
         :return f_state_update or f_algeb
         """
-        _t0 = time.time()
-        f_algeb = self.problem.rhs_algebraic(x, dx)
-        self._timings["rhs_algeb_time"] += time.time() - _t0
-
-        if self.problem.get_states_number() > 0:
-            _t0 = time.time()
-            f_state = self.problem.rhs_state(x, dx)
-            self._timings["rhs_state_time"] += time.time() - _t0
-            f_state_update = x[:self.problem.get_states_number()] - xn[:self.problem.get_states_number()] - h * f_state
-            return np.r_[f_state_update, f_algeb]
-
+        start: float = time.time()
+        state, algebraic = self.problem.evaluate_rhs(x, dx)
+        self._timings["rhs_evaluation_time"] += time.time() - start
+        n_states: int = self.problem.get_states_number()
+        if n_states:
+            return np.r_[x[:n_states] - xn[:n_states] - h * state, algebraic]
         else:
-            return f_algeb
+            return algebraic
 
-    def _jacobian_implicit(self,
-                           x: Vec,
-                           dx: Vec,
-                           h: float) -> sp.csc_matrix:
+    def _jacobian_implicit(self, x: Vec, dx: Vec, h: float) -> sp.csc_matrix:
+        """Assemble Backward Euler from raw problem Jacobian partials.
+
+        :param x: Candidate state and algebraic values.
+        :param dx: Candidate derivative inputs.
+        :param h: Local step size.
+        :return: Fully discretized Newton matrix.
         """
-        :param x: vector or variables' values
-        :param dx: vector of diff values
-        :param h: step
-        :return:
-        """
-
-        """
-                  state Var    algeb var
-        state eq |I - h * J11 | - h* J12  |    | ∆ state var|    | ∆ state eq |
-                 |            |           |    |            |    |            |
-                 -------------------------- x  |------------|  = |------------|
-        algeb eq |J21         | J22       |    | ∆ algeb var|    | ∆ algeb eq |
-                 |            |           |    |            |    |            |
-        """
-
-        # returns only j22 if no states, returns J if states
-        if self.problem.get_states_number() == 0:
-            t0 = time.time()
-            j22: sp.csc_matrix = self.problem.get_j22(x, dx, h)
-            self._timings["jac_j22_time"] += time.time() - t0
-            return j22
-
-        t0 = time.time()
-        j11_val: csc_matrix = self.problem.get_j11(x, dx, h)
-        self._timings["jac_j11_time"] += time.time() - t0
-        t0 = time.time()
-        j12_val: csc_matrix = self.problem.get_j12(x, dx, h)
-        self._timings["jac_j12_time"] += time.time() - t0
-        t0 = time.time()
-        j21_val: csc_matrix = self.problem.get_j21(x, dx, h)
-        self._timings["jac_j21_time"] += time.time() - t0
-        t0 = time.time()
-        j22_val: csc_matrix = self.problem.get_j22(x, dx, h)
-        self._timings["jac_j22_time"] += time.time() - t0
-
-        # Same matrix as pack_4_by_4_scipy((I - h*J11).tocsc(), -h*J12, J21, J22), without rebuilding its pattern.
-        J: sp.csc_matrix = self._jacobian_assembler.assemble(self.problem.get_states_number(), h,
-                                                            j11_val, j12_val, j21_val, j22_val)
-
-        return J
+        start: float = time.time()
+        n_states: int = self.problem.get_states_number()
+        matrix: sp.csc_matrix
+        if self.problem.get_diff_var_number() and self.problem.supports_derivative_jacobian_partials():
+            bases: np.ndarray = self.problem.get_diff_var_base_indices()
+            orders: np.ndarray = self.problem.get_diff_var_orders()
+            chain = self._jacobian_assembler.get_derivative_chain(
+                bases, h ** (-orders.astype(float)), self.problem.get_all_vars_number())
+            blocks = self.problem.evaluate_jacobian_partials(x, dx)
+            matrix = self._jacobian_assembler.assemble_jacobian_implicit_partials(
+                n_states, h, *blocks, chain,
+                fixed_patterns=self.problem.has_fixed_derivative_jacobian_patterns())
+        else:
+            j11, j12, j21, j22 = self.problem.evaluate_jacobian_blocks(x, dx, h)
+            matrix = (j22 if n_states == 0 else self._jacobian_assembler.assemble_jacobian_implicit(
+                n_states, h, j11, j12, j21, j22))
+        self._timings["jacobian_blocks_time"] += time.time() - start
+        return matrix
 
     def simulate(self) -> tuple[Vec, Mat, bool, bool]:
         """Integrate accepted local steps with a bounded Newton correction count.
@@ -172,6 +157,7 @@ class BackEulerImplicitIntegration:
         converged: bool = False
         completed_samples: int = 1
 
+        self.ml_auxiliary_noise.reset()
         x0: Vec = self.problem.get_x0()
 
         # we assume steady state
@@ -213,6 +199,8 @@ class BackEulerImplicitIntegration:
             "initial_step_time": 0.0,
             "rhs_algeb_time": 0.0,
             "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.0,
+            "jacobian_blocks_time": 0.0,
             "jac_j11_time": 0.0,
             "jac_j12_time": 0.0,
             "jac_j21_time": 0.0,
@@ -312,6 +300,8 @@ class BackEulerImplicitIntegration:
                     else:
                         pass
 
+                    # Keep accepted history untouched; shake only the ML factors in the working guess.
+                    self.ml_auxiliary_noise.apply(x_new)
                     n_iter: int = 0
                     substep_converged = state_event_retry_time is not None
                     tol: float = self.tol
@@ -488,10 +478,9 @@ class BackEulerImplicitIntegration:
                                 self.problem.resolve_fmu_me_devices(accepted=True)
                             else:
                                 pass
-                            self.problem.resolve_manufacturer_native_boundary(
-                                t=float(t_curr),
-                                x=x_new,
-                            )
+                            resolve_native = getattr(self.problem, "resolve_manufacturer_native_boundary", None)
+                            if resolve_native is not None:
+                                resolve_native(t=float(t_curr), x=x_new)
                             dx_last = dx.copy()
                             x_prev = x_new.copy()
                             t_local_prev = t_curr

@@ -162,8 +162,7 @@ This pencil is larger than the reduced numerical state matrix
 original angle reference is retained. Numerical eigenanalysis requires handling
 that reference and the algebraic constraints; use `get_modal_analysis()` for
 that analysis. Ordinary `eig(A)` is inappropriate for this pencil. Both symbolic
-helpers currently support semi-explicit DAEs; native descriptor models raise
-`NotImplementedError`. Inspection consumes no full trials. Changed controls may
+helpers support semi-explicit and descriptor DAEs. Inspection consumes no full trials. Changed controls may
 shift equilibrium: check `get_equilibrium_residual(grid, values)` before using
 a proposed operating point.
 
@@ -224,10 +223,22 @@ that matrix reduction will succeed, or that individual mode derivatives are vali
 `full_trials` reports whether a session is attached; always check the remaining
 budget separately, even when that capability is supported.
 
-On a native descriptor model, `get_state_matrix(grid)` returns numerical A in
-`E dz/dt = A z`. Obtain E from `get_modal_analysis(grid)['mass_matrix']`; this A
-is not a reduced ordinary state matrix. Parameter overrides and symbolic helpers
-currently require a semi-explicit model.
+For a descriptor model, evaluate both matrices with the same overrides and use
+generalized eigenvalues. Analytic eigenvalue sensitivities remain available for
+semi-explicit models.
+
+```python
+from scipy.linalg import eigvals
+import numpy as np
+
+pencil = self.evaluate_state_matrices(grid, {handle: proposed_value})
+modes = eigvals(pencil["state_matrix"], pencil["mass_matrix"])
+finite_modes = modes[np.isfinite(modes)]
+```
+
+The helper checks equilibrium at the frozen operating point by default.
+Use `require_equilibrium=False` to inspect a local Jacobian when an override
+moves the equilibrium. Use a tuning trial to reinitialize and score the proposal.
 
 ### Explain invalid proposals before spending a trial
 

@@ -3,6 +3,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 # SPDX-License-Identifier: MPL-2.0
 
+from VeraGridEngine.Simulations.EMT.solvers.explicit_euler import ExplicitEulerSolver
 from VeraGridEngine.Simulations.EMT.emt_options import EmtOptions
 from VeraGridEngine.enumerations import EmtSolverTypes
 from VeraGridEngine.Simulations.driver_template import DummySignal
@@ -66,6 +67,9 @@ def build_emt_solver(options: EmtOptions,
     :return: Configured EMT solver instance.
     :rtype: Any
     """
+
+    if options.solver_type == EmtSolverTypes.ExplicitEuler:
+        return ExplicitEulerSolver(problem, t0, t_end, h)
 
     if options.solver_type in EMT_SOLVER_CLASS_MAP:
         solver_cls = EMT_SOLVER_CLASS_MAP[options.solver_type]

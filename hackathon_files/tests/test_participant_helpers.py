@@ -67,12 +67,10 @@ def test_capabilities_are_cheap_and_match_descriptor_support(intro_grid, monkeyp
     assert all(isinstance(value, AnalysisCapability) for value in capabilities.values())
     assert capabilities['modal_analysis'].supported
     assert capabilities['state_matrix'].supported
-    for name in ('symbolic_state_matrices', 'parameter_overrides', 'analytic_sensitivities'):
-        assert not capabilities[name].supported
-        assert 'descriptor' in capabilities[name].reason
+    assert capabilities['symbolic_state_matrices'].supported
+    assert capabilities['parameter_overrides'].supported
+    assert not capabilities['analytic_sensitivities'].supported
     assert not capabilities['full_trials'].supported
-    with pytest.raises(NotImplementedError, match='descriptor'):
-        tuner.get_symbolic_state_matrices(intro_grid)
     assert intro_grid.tests_used == 0
 
 

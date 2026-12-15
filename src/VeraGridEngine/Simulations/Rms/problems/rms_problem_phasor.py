@@ -3,7 +3,8 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 # SPDX-License-Identifier: MPL-2.0
 
-from typing import Dict, List
+from typing import Callable, Dict, List
+from operator import attrgetter
 import time
 import numpy as np
 import pandas as pd
@@ -182,6 +183,7 @@ class RmsProblemPhasor(RmsProblemTemplate):
         "_glob_time",
         "_event_params_fn",
         "_rhs_state_fn",
+        "_independent_jacobian_fns",
         "_rhs_algeb_fn",
         "_derivative_fn",
         "_j11_fn",
@@ -201,7 +203,8 @@ class RmsProblemPhasor(RmsProblemTemplate):
                  options: RmsOptions,
                  pf_results: PowerFlowResults | None,
                  progress_signal: DummySignal | None = None,
-                 logger: Logger | None = None) -> None:
+                 logger: Logger | None = None,
+                 compile_symbolic_jacobians: bool = True) -> None:
         """Assemble the phasor RMS problem and retain the caller's diagnostics.
 
         :param grid: Physical network whose assigned RMS Blocks are assembled.
@@ -210,6 +213,7 @@ class RmsProblemPhasor(RmsProblemTemplate):
             assembly requires a populated result despite its legacy optional type.
         :param progress_signal: Optional caller-owned numeric progress signal.
         :param logger: Caller-owned diagnostics; when absent, create a local Logger.
+        :param compile_symbolic_jacobians: Compile symbolic Newton blocks; multilinear SSA can use S/Phi instead.
         :return: None; initialize the existing phasor problem instance.
         """
         super().__init__()
@@ -217,6 +221,7 @@ class RmsProblemPhasor(RmsProblemTemplate):
         # Keep constructor diagnostics in the logger already owned by the driver.
         self.logger: Logger = logger if logger is not None else Logger()
         self.progress_signal = progress_signal
+        self._independent_jacobian_fns: list[Callable] | None = None
         self.grid: MultiCircuit = grid
         self.power_flow_results: PowerFlowResults = pf_results
         self.Sf = self.power_flow_results.Sf / self.grid.Sbase
@@ -930,13 +935,44 @@ class RmsProblemPhasor(RmsProblemTemplate):
 
         #We put algebraic_vars that are actually states first
         self._algebraic_vars.sort(key=lambda obj: obj.diff_var is None)
-        diff_vars_from_states    = [var.diff_var for var in self._state_vars]
-        for i, var in enumerate(diff_vars_from_states):
-            state_var = self._state_vars[i]
-            if var is None:
-                diff_vars_from_states[i] = self.grid.var_factory.add_diff_var(name = 'aux', base_var=state_var)
-        diff_vars_from_algebraic = [var.diff_var for var in self._algebraic_vars if var.diff_var is not None]
-        self._diff_vars = diff_vars_from_states + diff_vars_from_algebraic
+        # Explicit states are integrated by the solver's state residual. They
+        # need a separate dx input only when a continuous equation reads it.
+        # Keep lower derivative orders required to evaluate genuine higher-order
+        # inputs, even when those lower orders are not read directly by an equation.
+        solved_uids: set[int] = {var.uid for var in self._state_vars}
+        solved_uids.update(var.uid for var in self._algebraic_vars)
+        required_derivatives: Dict[int, Var] = dict()
+        equations: List[Expr]
+        equation: Expr
+        variable: Var
+        derivative: Var
+        for equations in (self._state_eqs, self._algebraic_eqs):
+            for equation in equations:
+                for variable in equation.get_vars():
+                    if variable.base_var is not None and variable.uid not in solved_uids:
+                        derivative = variable
+                        while derivative.base_var is not None:
+                            required_derivatives[derivative.uid] = derivative
+                            derivative = derivative.base_var
+                    else:
+                        pass
+
+        # Preserve the established order among inputs of the same derivative
+        # order, but do not synthesize derivatives for ordinary explicit states.
+        candidates: List[Var] = [var.diff_var for var in self._state_vars if var.diff_var is not None]
+        candidates.extend(var.diff_var for var in self._algebraic_vars if var.diff_var is not None)
+        candidates.extend(self._diff_vars)
+        self._diff_vars = list()
+        candidate: Var
+        required: Var | None
+        for candidate in candidates:
+            required = required_derivatives.pop(candidate.uid, None)
+            if required is not None:
+                self._diff_vars.append(required)
+            else:
+                pass
+        self._diff_vars.extend(required_derivatives.values())
+        self._diff_vars.sort(key=attrgetter("diff_order"))
 
         i = 0
         for v in self._state_vars:
@@ -1018,26 +1054,38 @@ class RmsProblemPhasor(RmsProblemTemplate):
             self._rhs_state_fn = rms_compiler.compile_rhs(self._state_eqs, "rhs_state")
             timings["RHS state"] = _toc(t0)
 
-            t0 = _tic()
-            self._j11_fn = rms_compiler.compile_sparse_jacobian(self._state_eqs, self._state_vars, "j11")
-            timings["J11 (dF/dx)"] = _toc(t0)
+        else:
+            pass
 
-            t0 = _tic()
-            self._j12_fn = rms_compiler.compile_sparse_jacobian(self._state_eqs, self._algebraic_vars, "j12")
-            timings["J12 (dF/dy)"] = _toc(t0)
+        if compile_symbolic_jacobians:
+            if len(self._state_eqs) != 0:
+                t0 = _tic()
+                self._j11_fn = rms_compiler.compile_sparse_jacobian(self._state_eqs, self._state_vars, "j11")
+                timings["J11 (dF/dx)"] = _toc(t0)
 
-            t0 = _tic()
-            self._j21_fn = rms_compiler.compile_sparse_jacobian(self._algebraic_eqs, self._state_vars, "j21")
-            timings["J21 (dG/dx)"] = _toc(t0)
+                t0 = _tic()
+                self._j12_fn = rms_compiler.compile_sparse_jacobian(self._state_eqs, self._algebraic_vars, "j12")
+                timings["J12 (dF/dy)"] = _toc(t0)
 
-            t0 = _tic()
-            self._j22_fn = rms_compiler.compile_sparse_jacobian(self._algebraic_eqs, self._algebraic_vars, "j22")
-            timings["J22 (dG/dy)"] = _toc(t0)
+                t0 = _tic()
+                self._j21_fn = rms_compiler.compile_sparse_jacobian(self._algebraic_eqs, self._state_vars, "j21")
+                timings["J21 (dG/dx)"] = _toc(t0)
+
+                t0 = _tic()
+                self._j22_fn = rms_compiler.compile_sparse_jacobian(self._algebraic_eqs, self._algebraic_vars, "j22")
+                timings["J22 (dG/dy)"] = _toc(t0)
+
+            else:
+                t0 = _tic()
+                self._j22_fn = rms_compiler.compile_sparse_jacobian(self._algebraic_eqs, self._algebraic_vars, "j22")
+                timings["J22 only (no states)"] = _toc(t0)
 
         else:
-            t0 = _tic()
-            self._j22_fn = rms_compiler.compile_sparse_jacobian(self._algebraic_eqs, self._algebraic_vars, "j22")
-            timings["J22 only (no states)"] = _toc(t0)
+            # SSA evaluates exact multilinear partials instead of these symbolic blocks.
+            self._j11_fn = None
+            self._j12_fn = None
+            self._j21_fn = None
+            self._j22_fn = None
 
         if options.verbose > 0:
             print(f"Model compiled with {self._n_vars} variables")
@@ -1371,6 +1419,59 @@ class RmsProblemPhasor(RmsProblemTemplate):
 
     def get_all_vars_number(self) -> int:
         return self._n_vars
+
+    def evaluate_jacobian_partials(
+            self, x: Vec, dx: Vec,
+            derivative_base_indices: np.ndarray | None = None,
+    ) -> tuple[sp.csc_matrix, sp.csc_matrix, sp.csc_matrix,
+               sp.csc_matrix, sp.csc_matrix, sp.csc_matrix]:
+        """Evaluate independent symbolic partials for solver-owned discretization.
+
+        :param x: State and algebraic values.
+        :param dx: Independent derivative values.
+        :param derivative_base_indices: Reserved upstream projection hint.
+        :return: J11, J12, J13, J21, J22, J23.
+        """
+        if self._independent_jacobian_fns is None:
+            compiler: RMSCompiler = RMSCompiler(
+                variables=self._state_algeb_vars, diff_vars=self._diff_vars,
+                v_params=self._variable_parameters, c_params=self._constant_parameters,
+                compiler_names_dict=self._compiler_names_dict)
+            blocks: tuple = ((self._state_eqs, self._state_vars),
+                             (self._state_eqs, self._algebraic_vars),
+                             (self._state_eqs, self._diff_vars),
+                             (self._algebraic_eqs, self._state_vars),
+                             (self._algebraic_eqs, self._algebraic_vars),
+                             (self._algebraic_eqs, self._diff_vars))
+            self._independent_jacobian_fns = list()
+            index: int
+            equations: List[Expr]
+            variables: List[Var]
+            for index, (equations, variables) in enumerate(blocks):
+                self._independent_jacobian_fns.append(compiler.compile_sparse_jacobian(
+                    equations, variables, f"independent_partial_{index}", independent_partials=True))
+        else:
+            pass
+        # Legacy compiled evaluators borrow buffers; each of these six owns its block.
+        matrices: list[sp.csc_matrix] = list()
+        evaluator: Callable
+        for evaluator in self._independent_jacobian_fns:
+            matrices.append(evaluator(x, dx, self._variable_parameters_values, self._constant_params, 1.0))
+        return tuple(matrices)
+
+    def supports_derivative_jacobian_partials(self) -> bool:
+        """Expose raw derivative-input columns to all time integrators.
+
+        :return: True; no integration coefficient is embedded in these partials.
+        """
+        return True
+
+    def get_diff_vars(self) -> List[Var]:
+        """Expose the compiled derivative-input order to time integrators.
+
+        :return: Derivative variables corresponding to the dx vector.
+        """
+        return self._diff_vars
 
     def get_diff_var_number(self) -> int:
         return len(self._diff_vars)

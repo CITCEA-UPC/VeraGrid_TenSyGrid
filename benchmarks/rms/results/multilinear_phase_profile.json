@@ -1,0 +1,648 @@
+{
+  "initialization_repetitions": 5,
+  "matrix_repetitions": 10,
+  "initialization": [
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 795,
+      "calls": 5,
+      "self_s": 0.000184995,
+      "cumulative_s": 1.124391742
+    },
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_phasor.py",
+      "line": 200,
+      "calls": 5,
+      "self_s": 0.0045429120000000005,
+      "cumulative_s": 1.1242067470000001
+    },
+    {
+      "function": "compile_sparse_jacobian",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/jit_compiler.py",
+      "line": 2986,
+      "calls": 5,
+      "self_s": 0.006023337,
+      "cumulative_s": 0.993526148
+    },
+    {
+      "function": "diff",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 197,
+      "calls": 3330,
+      "self_s": 0.006416639,
+      "cumulative_s": 0.935696893
+    },
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 172,
+      "calls": 171635,
+      "self_s": 0.038404909,
+      "cumulative_s": 0.630828791
+    },
+    {
+      "function": "_new_uid",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 29,
+      "calls": 171635,
+      "self_s": 0.039039836,
+      "cumulative_s": 0.5924238820000001
+    },
+    {
+      "function": "uuid4",
+      "file": "/usr/lib/python3.12/uuid.py",
+      "line": 723,
+      "calls": 171750,
+      "self_s": 0.10382412,
+      "cumulative_s": 0.5540637420000001
+    },
+    {
+      "function": "_diff1",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 880,
+      "calls": 24455,
+      "self_s": 0.029562433000000003,
+      "cumulative_s": 0.47391720600000004
+    },
+    {
+      "function": "simplify",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 914,
+      "calls": 78505,
+      "self_s": 0.10169019500000001,
+      "cumulative_s": 0.45536304800000005
+    },
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 807,
+      "calls": 84545,
+      "self_s": 0.033032135000000004,
+      "cumulative_s": 0.342449118
+    },
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 347,
+      "calls": 80705,
+      "self_s": 0.031557509000000004,
+      "cumulative_s": 0.329150361
+    },
+    {
+      "function": "__init__",
+      "file": "/usr/lib/python3.12/uuid.py",
+      "line": 139,
+      "calls": 171750,
+      "self_s": 0.22912127200000001,
+      "cumulative_s": 0.296372418
+    },
+    {
+      "function": "<built-in method posix.urandom>",
+      "file": "~",
+      "line": 0,
+      "calls": 171750,
+      "self_s": 0.153867204,
+      "cumulative_s": 0.153867204
+    },
+    {
+      "function": "__mul__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 275,
+      "calls": 31495,
+      "self_s": 0.016105022,
+      "cumulative_s": 0.151987074
+    },
+    {
+      "function": "_diff1",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 653,
+      "calls": 24895,
+      "self_s": 0.013709801,
+      "cumulative_s": 0.118056324
+    },
+    {
+      "function": "expression2numba",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 2253,
+      "calls": 24360,
+      "self_s": 0.023524582000000002,
+      "cumulative_s": 0.071518499
+    },
+    {
+      "function": "__add__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 263,
+      "calls": 14685,
+      "self_s": 0.007375237000000001,
+      "cumulative_s": 0.069822639
+    },
+    {
+      "function": "<built-in method builtins.isinstance>",
+      "file": "~",
+      "line": 0,
+      "calls": 765725,
+      "self_s": 0.058703125,
+      "cumulative_s": 0.058720305
+    },
+    {
+      "function": "__sub__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 269,
+      "calls": 9870,
+      "self_s": 0.005061722,
+      "cumulative_s": 0.047276957
+    },
+    {
+      "function": "_run_explicit_initialization",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_phasor.py",
+      "line": 1559,
+      "calls": 20,
+      "self_s": 0.000377362,
+      "cumulative_s": 0.045862157
+    },
+    {
+      "function": "init_explicit_common",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/explicit_initialization_symbolic.py",
+      "line": 1327,
+      "calls": 20,
+      "self_s": 0.0024835390000000003,
+      "cumulative_s": 0.044814828
+    },
+    {
+      "function": "compile_rhs",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/jit_compiler.py",
+      "line": 2960,
+      "calls": 10,
+      "self_s": 0.0005952980000000001,
+      "cumulative_s": 0.043497909
+    },
+    {
+      "function": "parse",
+      "file": "/usr/lib/python3.12/ast.py",
+      "line": 34,
+      "calls": 9630,
+      "self_s": 0.001490715,
+      "cumulative_s": 0.029907399
+    },
+    {
+      "function": "<built-in method builtins.compile>",
+      "file": "~",
+      "line": 0,
+      "calls": 9630,
+      "self_s": 0.028416684,
+      "cumulative_s": 0.028416684
+    },
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 1044,
+      "calls": 6295,
+      "self_s": 0.0025391370000000003,
+      "cumulative_s": 0.025810641000000002
+    },
+    {
+      "function": "get_expression_vars",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 2463,
+      "calls": 31850,
+      "self_s": 0.015542994000000001,
+      "cumulative_s": 0.025476596
+    },
+    {
+      "function": "build_explicit_init_graph",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/explicit_initialization_symbolic.py",
+      "line": 924,
+      "calls": 20,
+      "self_s": 0.004177066,
+      "cumulative_s": 0.023118318000000002
+    },
+    {
+      "function": "<method 'count' of 'list' objects>",
+      "file": "~",
+      "line": 0,
+      "calls": 171750,
+      "self_s": 0.021987097,
+      "cumulative_s": 0.021987097
+    },
+    {
+      "function": "simplify",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 1106,
+      "calls": 4085,
+      "self_s": 0.0029480810000000004,
+      "cumulative_s": 0.021082749
+    },
+    {
+      "function": "<built-in method from_bytes>",
+      "file": "~",
+      "line": 0,
+      "calls": 171750,
+      "self_s": 0.018354409000000002,
+      "cumulative_s": 0.018354409000000002
+    },
+    {
+      "function": "__truediv__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 281,
+      "calls": 3830,
+      "self_s": 0.001958687,
+      "cumulative_s": 0.018213452
+    },
+    {
+      "function": "__pow__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 287,
+      "calls": 3655,
+      "self_s": 0.002145503,
+      "cumulative_s": 0.017885831
+    },
+    {
+      "function": "__neg__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 293,
+      "calls": 3825,
+      "self_s": 0.0016404800000000001,
+      "cumulative_s": 0.017414017
+    },
+    {
+      "function": "_diff1",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 1095,
+      "calls": 1625,
+      "self_s": 0.0009182350000000001,
+      "cumulative_s": 0.017152648
+    },
+    {
+      "function": "_collect_candidate_wrt_uids",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/jit_compiler.py",
+      "line": 154,
+      "calls": 950,
+      "self_s": 0.0014382980000000002,
+      "cumulative_s": 0.01669823
+    },
+    {
+      "function": "_to_expr",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 39,
+      "calls": 63535,
+      "self_s": 0.010389202,
+      "cumulative_s": 0.015619304
+    },
+    {
+      "function": "build_mul",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 785,
+      "calls": 7600,
+      "self_s": 0.002141927,
+      "cumulative_s": 0.015129279
+    },
+    {
+      "function": "<built-in method builtins.len>",
+      "file": "~",
+      "line": 0,
+      "calls": 174490,
+      "self_s": 0.014876847,
+      "cumulative_s": 0.014886975
+    },
+    {
+      "function": "_diff1",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 378,
+      "calls": 2890,
+      "self_s": 0.0010876800000000002,
+      "cumulative_s": 0.012772264
+    },
+    {
+      "function": "evaluate_explicit_init_equation",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/explicit_initialization_symbolic.py",
+      "line": 232,
+      "calls": 1105,
+      "self_s": 0.0005804930000000001,
+      "cumulative_s": 0.012405831
+    }
+  ],
+  "matrices": [
+    {
+      "function": "get_small_signal_matrices",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 1567,
+      "calls": 10,
+      "self_s": 9.8671e-05,
+      "cumulative_s": 0.696210011
+    },
+    {
+      "function": "linearize_multilinear",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 1475,
+      "calls": 10,
+      "self_s": 0.002075528,
+      "cumulative_s": 0.6961113400000001
+    },
+    {
+      "function": "build_multilinear_matrices",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 950,
+      "calls": 10,
+      "self_s": 0.017809423,
+      "cumulative_s": 0.6855517160000001
+    },
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 172,
+      "calls": 90520,
+      "self_s": 0.021113518,
+      "cumulative_s": 0.338597209
+    },
+    {
+      "function": "_new_uid",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 29,
+      "calls": 90520,
+      "self_s": 0.021256686,
+      "cumulative_s": 0.317483691
+    },
+    {
+      "function": "_term_to_monomial",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 1038,
+      "calls": 6010,
+      "self_s": 0.053884944000000004,
+      "cumulative_s": 0.30357457000000004
+    },
+    {
+      "function": "uuid4",
+      "file": "/usr/lib/python3.12/uuid.py",
+      "line": 723,
+      "calls": 90520,
+      "self_s": 0.056158913000000005,
+      "cumulative_s": 0.29622700500000004
+    },
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 347,
+      "calls": 46670,
+      "self_s": 0.017945113000000002,
+      "cumulative_s": 0.19238370000000002
+    },
+    {
+      "function": "simplify",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 914,
+      "calls": 29860,
+      "self_s": 0.041016772,
+      "cumulative_s": 0.17832055200000002
+    },
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 807,
+      "calls": 42560,
+      "self_s": 0.016709845,
+      "cumulative_s": 0.176059505
+    },
+    {
+      "function": "_collect_monomials",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 1127,
+      "calls": 10880,
+      "self_s": 0.018942781000000002,
+      "cumulative_s": 0.163470329
+    },
+    {
+      "function": "__init__",
+      "file": "/usr/lib/python3.12/uuid.py",
+      "line": 139,
+      "calls": 90520,
+      "self_s": 0.12227874000000001,
+      "cumulative_s": 0.15940906500000002
+    },
+    {
+      "function": "diff",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 197,
+      "calls": 22200,
+      "self_s": 0.01296953,
+      "cumulative_s": 0.12375576
+    },
+    {
+      "function": "<built-in method posix.urandom>",
+      "file": "~",
+      "line": 0,
+      "calls": 90520,
+      "self_s": 0.08065902700000001,
+      "cumulative_s": 0.08065902700000001
+    },
+    {
+      "function": "_diff1",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 653,
+      "calls": 14800,
+      "self_s": 0.008359035,
+      "cumulative_s": 0.072106265
+    },
+    {
+      "function": "subs",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 996,
+      "calls": 10990,
+      "self_s": 0.009996443,
+      "cumulative_s": 0.068472266
+    },
+    {
+      "function": "get_expr_factors",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 761,
+      "calls": 32100,
+      "self_s": 0.016544475,
+      "cumulative_s": 0.06598712300000001
+    },
+    {
+      "function": "get_vars",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 324,
+      "calls": 20490,
+      "self_s": 0.009318835000000001,
+      "cumulative_s": 0.035105339
+    },
+    {
+      "function": "_diff1",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 378,
+      "calls": 7620,
+      "self_s": 0.0027820730000000004,
+      "cumulative_s": 0.034038116
+    },
+    {
+      "function": "<built-in method builtins.isinstance>",
+      "file": "~",
+      "line": 0,
+      "calls": 382920,
+      "self_s": 0.031757883,
+      "cumulative_s": 0.031917694
+    },
+    {
+      "function": "__mul__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 275,
+      "calls": 5560,
+      "self_s": 0.003221537,
+      "cumulative_s": 0.027458927
+    },
+    {
+      "function": "_collect_vars",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 2182,
+      "calls": 22750,
+      "self_s": 0.012013579,
+      "cumulative_s": 0.025786504000000002
+    },
+    {
+      "function": "__hash__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 757,
+      "calls": 78100,
+      "self_s": 0.011622999,
+      "cumulative_s": 0.018032754
+    },
+    {
+      "function": "subs",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 542,
+      "calls": 25850,
+      "self_s": 0.007904913000000001,
+      "cumulative_s": 0.015640782000000002
+    },
+    {
+      "function": "<method 'count' of 'list' objects>",
+      "file": "~",
+      "line": 0,
+      "calls": 90520,
+      "self_s": 0.012254673,
+      "cumulative_s": 0.012254673
+    },
+    {
+      "function": "<built-in method builtins.len>",
+      "file": "~",
+      "line": 0,
+      "calls": 132121,
+      "self_s": 0.011517575,
+      "cumulative_s": 0.011517575
+    },
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_compressed.py",
+      "line": 30,
+      "calls": 140,
+      "self_s": 0.00075073,
+      "cumulative_s": 0.011184359000000001
+    },
+    {
+      "function": "_expr_to_float",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Simulations/Rms/problems/rms_problem_multilinear.py",
+      "line": 1188,
+      "calls": 21630,
+      "self_s": 0.007995785,
+      "cumulative_s": 0.010739819000000001
+    },
+    {
+      "function": "<built-in method from_bytes>",
+      "file": "~",
+      "line": 0,
+      "calls": 90520,
+      "self_s": 0.009744973,
+      "cumulative_s": 0.009744973
+    },
+    {
+      "function": "<built-in method builtins.hash>",
+      "file": "~",
+      "line": 0,
+      "calls": 99190,
+      "self_s": 0.008231435,
+      "cumulative_s": 0.008231435
+    },
+    {
+      "function": "simplify",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 215,
+      "calls": 133660,
+      "self_s": 0.00755188,
+      "cumulative_s": 0.00755188
+    },
+    {
+      "function": "__hash__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 321,
+      "calls": 21050,
+      "self_s": 0.004047112,
+      "cumulative_s": 0.005858859
+    },
+    {
+      "function": "<method 'add' of 'set' objects>",
+      "file": "~",
+      "line": 0,
+      "calls": 12610,
+      "self_s": 0.003236328,
+      "cumulative_s": 0.005823886
+    },
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 1044,
+      "calls": 1290,
+      "self_s": 0.000520852,
+      "cumulative_s": 0.005329814
+    },
+    {
+      "function": "subs",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 381,
+      "calls": 9240,
+      "self_s": 0.002963064,
+      "cumulative_s": 0.005220125
+    },
+    {
+      "function": "__init__",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_coo.py",
+      "line": 32,
+      "calls": 30,
+      "self_s": 0.00022990800000000002,
+      "cumulative_s": 0.0051325680000000005
+    },
+    {
+      "function": "simplify",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 1106,
+      "calls": 970,
+      "self_s": 0.0007148500000000001,
+      "cumulative_s": 0.005117437000000001
+    },
+    {
+      "function": "subs",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid_TenSyGrid/src/VeraGridEngine/Utils/Symbolic/symbolic.py",
+      "line": 1116,
+      "calls": 820,
+      "self_s": 0.0005859200000000001,
+      "cumulative_s": 0.004831696
+    },
+    {
+      "function": "<method 'append' of 'list' objects>",
+      "file": "~",
+      "line": 0,
+      "calls": 46670,
+      "self_s": 0.004582265,
+      "cumulative_s": 0.004582265
+    },
+    {
+      "function": "_get_index_dtype",
+      "file": "/home/pablo/Desktop/eroots/VeraGrid/.venv/lib/python3.12/site-packages/scipy/sparse/_base.py",
+      "line": 1525,
+      "calls": 240,
+      "self_s": 0.000395999,
+      "cumulative_s": 0.004114597
+    }
+  ]
+}

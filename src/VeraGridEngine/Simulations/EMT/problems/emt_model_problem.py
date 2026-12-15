@@ -16,6 +16,7 @@ from scipy import sparse
 from VeraGridEngine.Devices.Dynamic.emt_template import EmtModelTemplate
 from VeraGridEngine.Simulations.EMT.emt_options import EmtOptions
 from VeraGridEngine.Simulations.EMT.emt_solver_factory import build_emt_solver
+from VeraGridEngine.Simulations.EMT.solvers.explicit_euler import ExplicitEulerSolver
 from VeraGridEngine.Simulations.EMT.problems.emt_problem_multilinear import EmtProblemMultilinear
 from VeraGridEngine.Simulations.EMT.problems.emt_problem_template import EmtProblemTemplate
 from VeraGridEngine.Utils.Symbolic.block import Block
@@ -31,6 +32,7 @@ class EmtModelSimulationResults:
     derivatives: np.ndarray
     initialized: bool
     converged: bool
+    input_values: np.ndarray | None = None
 
 
 class EmtModelProblem(EmtProblemMultilinear):
@@ -91,6 +93,9 @@ class EmtModelProblem(EmtProblemMultilinear):
         self._ml_idx_vars = None
         self._ml_uid_to_basis_idx = None
         self._ml_uid_to_idx_full = None
+        self._ml_runtime_parameters = None
+        self._multilinear_fallback_reason = None
+        self._invalidate_multilinear_runtime()
         self._run_model_explicit_initialization()
         # Explicit caller-provided operating-point values are authoritative and
         # may complete or correct template initialization equations that normally
@@ -179,6 +184,7 @@ class EmtModelProblem(EmtProblemMultilinear):
             derivatives=np.asarray(derivatives),
             initialized=bool(initialized),
             converged=bool(converged),
+            input_values=solver.input_values if isinstance(solver, ExplicitEulerSolver) else None,
         )
 
     def set_runtime_expression(self, parameter: Var | str, expression: Any) -> None:

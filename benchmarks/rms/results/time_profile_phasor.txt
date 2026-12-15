@@ -1,0 +1,71 @@
+         928299 function calls (895984 primitive calls) in 0.716 seconds
+
+   Ordered by: cumulative time
+   List reduced from 294 to 65 due to restriction <65>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.019    0.019    0.716    0.716 back_euler_fx.py:163(simulate)
+      451    0.005    0.000    0.452    0.001 back_euler_fx.py:123(_jacobian_implicit)
+4306/3355    0.009    0.000    0.441    0.000 profile_time_simulation.py:37(timed)
+      451    0.002    0.000    0.308    0.001 rms_problem_phasor.py:1423(evaluate_jacobian_partials)
+        6    0.002    0.000    0.253    0.042 jit_compiler.py:2988(compile_sparse_jacobian)
+      763    0.002    0.000    0.232    0.000 symbolic.py:197(diff)
+    37884    0.009    0.000    0.156    0.000 symbolic.py:172(__init__)
+    37884    0.010    0.000    0.147    0.000 symbolic.py:29(_new_uid)
+    37884    0.026    0.000    0.137    0.000 uuid.py:723(uuid4)
+      451    0.001    0.000    0.120    0.000 jacobian_assembler.py:515(assemble_jacobian_implicit_partials)
+      451    0.012    0.000    0.119    0.000 jacobian_assembler.py:533(project_derivative_partials)
+ 5520/763    0.007    0.000    0.118    0.000 symbolic.py:880(_diff1)
+17356/763    0.025    0.000    0.113    0.000 symbolic.py:914(simplify)
+      951    0.001    0.000    0.112    0.000 back_euler_fx.py:102(_rhs_implicit)
+      951    0.001    0.000    0.108    0.000 rms_problem_template.py:176(evaluate_rhs)
+      952    0.001    0.000    0.104    0.000 rms_problem_phasor.py:1888(rhs_algebraic)
+      952    0.103    0.000    0.104    0.000 rhs_algeb_2c88d7e922c56a4a.py:6(rhs_algeb)
+      451    0.001    0.000    0.087    0.000 initialization_rms.py:151(solve_rms_newton_correction)
+      451    0.000    0.000    0.086    0.000 sparse_lu_selection.py:133(solve_sparse_system_once)
+      451    0.004    0.000    0.085    0.000 linsolve.py:134(spsolve)
+    18476    0.008    0.000    0.084    0.000 symbolic.py:807(__init__)
+    18148    0.008    0.000    0.083    0.000 symbolic.py:347(__init__)
+      451    0.075    0.000    0.075    0.000 {built-in method scipy.sparse.linalg._dsolve._superlu.gssv}
+    37884    0.057    0.000    0.073    0.000 uuid.py:139(__init__)
+     3157    0.029    0.000    0.071    0.000 jacobian_assembler.py:213(_csc_pattern_is_canonical)
+      902    0.001    0.000    0.052    0.000 jit_compiler.py:293(__call__)
+      451    0.050    0.000    0.050    0.000 independent_partial_4_filler_87c6ab81fbe765d0.py:6(independent_partial_4_filler)
+    37884    0.038    0.000    0.038    0.000 {built-in method posix.urandom}
+     6973    0.004    0.000    0.038    0.000 symbolic.py:275(__mul__)
+     5537    0.003    0.000    0.029    0.000 symbolic.py:653(_diff1)
+    18631    0.028    0.000    0.028    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+     7314    0.005    0.000    0.027    0.000 fromnumeric.py:2588(all)
+      450    0.001    0.000    0.027    0.000 {built-in method builtins.all}
+     3600    0.004    0.000    0.026    0.000 jacobian_assembler.py:569(<genexpr>)
+     7200    0.011    0.000    0.025    0.000 numeric.py:2524(array_equal)
+     7314    0.008    0.000    0.022    0.000 fromnumeric.py:89(_wrapreduction_any_all)
+     4514    0.017    0.000    0.020    0.000 _function_base_impl.py:1391(diff)
+     3354    0.002    0.000    0.018    0.000 symbolic.py:263(__add__)
+   150781    0.014    0.000    0.015    0.000 {built-in method builtins.isinstance}
+     7200    0.002    0.000    0.013    0.000 {method 'all' of 'numpy.ndarray' objects}
+     2166    0.001    0.000    0.012    0.000 symbolic.py:269(__sub__)
+     7200    0.002    0.000    0.010    0.000 _methods.py:66(_all)
+      570    0.001    0.000    0.010    0.000 jit_compiler.py:154(_collect_candidate_wrt_uids)
+      950    0.001    0.000    0.009    0.000 rms_problem_phasor.py:1880(get_dx)
+      451    0.005    0.000    0.008    0.000 rms_problem_template.py:116(get_diff_var_base_indices)
+      950    0.001    0.000    0.008    0.000 jit_compiler.py:371(__call__)
+ 7374/570    0.005    0.000    0.008    0.000 symbolic.py:2463(get_expression_vars)
+ 2358/691    0.003    0.000    0.008    0.000 symbolic.py:2253(expression2numba)
+      952    0.004    0.000    0.007    0.000 _linalg.py:2622(norm)
+      950    0.007    0.000    0.007    0.000 derivative_fn_804884bd32126a13.py:6(derivative_fn)
+     1259    0.001    0.000    0.006    0.000 symbolic.py:1044(__init__)
+     2309    0.001    0.000    0.006    0.000 {method 'max' of 'numpy.ndarray' objects}
+      501    0.001    0.000    0.005    0.000 rms_problem_phasor.py:1725(update_variable_params)
+    37884    0.005    0.000    0.005    0.000 {method 'count' of 'list' objects}
+47447/47443    0.005    0.000    0.005    0.000 {built-in method builtins.len}
+      844    0.001    0.000    0.005    0.000 symbolic.py:1106(simplify)
+    44440    0.005    0.000    0.005    0.000 {method 'append' of 'list' objects}
+    37884    0.005    0.000    0.005    0.000 {built-in method from_bytes}
+     2309    0.001    0.000    0.004    0.000 _methods.py:41(_amax)
+      348    0.000    0.000    0.004    0.000 symbolic.py:1095(_diff1)
+     3157    0.004    0.000    0.004    0.000 jacobian_assembler.py:195(_csc_storage_is_consistent)
+      756    0.000    0.000    0.004    0.000 symbolic.py:287(__pow__)
+      501    0.000    0.000    0.004    0.000 jit_compiler.py:340(__call__)
+      756    0.000    0.000    0.004    0.000 symbolic.py:281(__truediv__)
+      451    0.002    0.000    0.004    0.000 rms_problem_template.py:105(get_diff_var_orders)

@@ -1,0 +1,566 @@
+{
+  "configuration": {
+    "grid": "IEEE39.gridcal",
+    "native_dae": false,
+    "refresh_only": true,
+    "experimental_native_ml": true,
+    "phasor_numba": true,
+    "ssa": false,
+    "repeats": 3,
+    "end": 0.5,
+    "step": 0.001,
+    "rhs_calls": 1000,
+    "time_jacobian_setup": true
+  },
+  "physics": "Full-controller IEEE-grid DAE versus ML RHS and disturbed transient benchmark.\n\nUses the saved network and standard complete GENQEC/governor/AVR/PSS templates.\nThese are template dynamics, not a validated IEEE dynamic parameter dataset.\nNo controller branches are frozen. DAE adds equivalent polar and P/Q identities.\n",
+  "python": "3.12.3",
+  "blas_threads": 1,
+  "tolerance": 1e-08,
+  "max_iter": 40,
+  "policy": "One warmup pair, then alternating paired runs. RHS uses varying candidates and fixed parameters. Simulation includes initial projection and lazy setup; construction reported separately.",
+  "runs": [
+    {
+      "warmup": true,
+      "backends": {
+        "experimental_ml": {
+          "construction_s": 0.9800916999993206,
+          "simulation_s": 1.234594860998186,
+          "total_s": 3.1895979910004826,
+          "native_compilation_s": 0.4509120200018515,
+          "rhs_s": 1.6761423998104873e-05,
+          "rhs_samples_s": [
+            1.6761423998104873e-05,
+            1.6760701997554862e-05,
+            1.7071963000489633e-05,
+            1.6760782000346807e-05,
+            1.685545900181751e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455405016618897e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.252147912979126,
+            "rhs_time": 0.05305194854736328,
+            "lag_update_time": 0.0037627220153808594,
+            "linear_solver_time": 0.7809162139892578,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.05203747749328613,
+            "jacobian_blocks_time": 0.2514679431915283,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "jacobian_setup_s": 0.5239994100011245,
+          "isolated_reverse_parameter_update_s": 0.0009520759995211847,
+          "refresh_times_s": [
+            0.019709340002009412,
+            0.0009427280019735917
+          ],
+          "rebuild_times_s": [
+            0.26688659300270956
+          ]
+        },
+        "ml": {
+          "construction_s": 0.9675860809984442,
+          "simulation_s": 1.3481052429997362,
+          "total_s": 2.58660056699955,
+          "native_compilation_s": 0.2635052369987534,
+          "rhs_s": 1.666743800160475e-05,
+          "rhs_samples_s": [
+            1.651839999976801e-05,
+            1.666743800160475e-05,
+            1.661571200020262e-05,
+            1.683712500016554e-05,
+            1.6771472000982613e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455405016618897e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.13128972053527832,
+            "rhs_time": 0.2980928421020508,
+            "lag_update_time": 0.002080678939819336,
+            "linear_solver_time": 0.7749383449554443,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.29708075523376465,
+            "jacobian_blocks_time": 0.13067054748535156,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "rhs_max_abs_error": 1.7053025658242404e-13,
+          "partial_max_abs_error": 2.842170943040401e-14,
+          "jacobian_setup_s": 0.00740400600261637,
+          "isolated_reverse_parameter_update_s": 0.2714226099997177
+        },
+        "phasor": {
+          "construction_s": 1.8501740280007652,
+          "simulation_s": 1.0801243419991806,
+          "total_s": 104.62066385800063,
+          "native_compilation_s": 51.68667549900056,
+          "rhs_s": 1.2571620998642175e-05,
+          "rhs_samples_s": [
+            1.2392767002893379e-05,
+            1.2571620998642175e-05,
+            1.2290034999750788e-05,
+            1.2716531000478425e-05,
+            1.3520360000256914e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455387253050503e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.14712142944335938,
+            "rhs_time": 0.029010295867919922,
+            "lag_update_time": 0.002051115036010742,
+            "linear_solver_time": 0.7707114219665527,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.028146743774414062,
+            "jacobian_blocks_time": 0.14639759063720703,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "jacobian_setup_s": 50.00368998900012
+        }
+      },
+      "shared_variables": 1766,
+      "trajectory_max_abs_error": 0.0,
+      "trajectory_max_change": 0.07071826239947576,
+      "per_backend_trajectory_max_error": {
+        "experimental_ml": 0.0,
+        "ml": 0.0,
+        "phasor": 1.785418059056798e-13
+      }
+    },
+    {
+      "warmup": false,
+      "backends": {
+        "phasor": {
+          "construction_s": 2.2614102170009573,
+          "simulation_s": 1.1638281529994856,
+          "total_s": 4.9298628859978635,
+          "native_compilation_s": 0.05904643699977896,
+          "rhs_s": 1.3032349997956771e-05,
+          "rhs_samples_s": [
+            1.3131004001479597e-05,
+            1.3032349997956771e-05,
+            1.2871360002463916e-05,
+            1.3193179998779669e-05,
+            1.2917826999910176e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455387253050503e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.1624746322631836,
+            "rhs_time": 0.03248953819274902,
+            "lag_update_time": 0.002278566360473633,
+            "linear_solver_time": 0.8259739875793457,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.031580448150634766,
+            "jacobian_blocks_time": 0.16163992881774902,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "jacobian_setup_s": 1.4455780789976416
+        },
+        "ml": {
+          "construction_s": 0.9710618140015868,
+          "simulation_s": 1.3247994060002384,
+          "total_s": 2.5675863129981735,
+          "native_compilation_s": 0.2633390569972107,
+          "rhs_s": 1.6687103998265228e-05,
+          "rhs_samples_s": [
+            1.6508641998370876e-05,
+            1.6923294999287463e-05,
+            1.664079900001525e-05,
+            1.68600979995972e-05,
+            1.6687103998265228e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455405016618897e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.12801170349121094,
+            "rhs_time": 0.29746508598327637,
+            "lag_update_time": 0.0037887096405029297,
+            "linear_solver_time": 0.7590200901031494,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.29648900032043457,
+            "jacobian_blocks_time": 0.1273958683013916,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "jacobian_setup_s": 0.008386035999137675,
+          "isolated_reverse_parameter_update_s": 0.26494806700065965
+        },
+        "experimental_ml": {
+          "construction_s": 0.9890399249998154,
+          "simulation_s": 1.0853870010032551,
+          "total_s": 2.3526375720030046,
+          "native_compilation_s": 0.27051960500102723,
+          "rhs_s": 1.6578471997490852e-05,
+          "rhs_samples_s": [
+            1.6582640000706306e-05,
+            1.638288699905388e-05,
+            1.6632413000479572e-05,
+            1.635204999911366e-05,
+            1.6578471997490852e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455405016618897e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.12080931663513184,
+            "rhs_time": 0.051928043365478516,
+            "lag_update_time": 0.0030624866485595703,
+            "linear_solver_time": 0.7712955474853516,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.05087590217590332,
+            "jacobian_blocks_time": 0.1201636791229248,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "jacobian_setup_s": 0.0076910409989068285,
+          "isolated_reverse_parameter_update_s": 0.0008826960001897532,
+          "refresh_times_s": [
+            0.019572514000174124,
+            0.0008780670032138005
+          ],
+          "rebuild_times_s": [
+            0.2704616970004281
+          ]
+        }
+      },
+      "shared_variables": 1766,
+      "trajectory_max_abs_error": 1.785418059056798e-13,
+      "trajectory_max_change": 0.07071826239961254,
+      "per_backend_trajectory_max_error": {
+        "phasor": 1.785418059056798e-13,
+        "ml": 0.0,
+        "experimental_ml": 0.0
+      }
+    },
+    {
+      "warmup": false,
+      "backends": {
+        "experimental_ml": {
+          "construction_s": 0.98031499499848,
+          "simulation_s": 1.0948142779998307,
+          "total_s": 2.354031398001098,
+          "native_compilation_s": 0.27034040100261336,
+          "rhs_s": 1.7031155999575277e-05,
+          "rhs_samples_s": [
+            1.7296189998887712e-05,
+            1.7031155999575277e-05,
+            1.6867110000021058e-05,
+            1.6944573999353452e-05,
+            1.7115794002165785e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455405016618897e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.12719368934631348,
+            "rhs_time": 0.05318045616149902,
+            "lag_update_time": 0.0011692047119140625,
+            "linear_solver_time": 0.771294355392456,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.052121639251708984,
+            "jacobian_blocks_time": 0.12656784057617188,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "jacobian_setup_s": 0.008561724000173854,
+          "isolated_reverse_parameter_update_s": 0.0009881129990390036,
+          "refresh_times_s": [
+            0.019901348001440056,
+            0.000979174998064991
+          ],
+          "rebuild_times_s": [
+            0.2702859799974249
+          ]
+        },
+        "ml": {
+          "construction_s": 0.9797532080010569,
+          "simulation_s": 1.3552221680001821,
+          "total_s": 3.158631788002822,
+          "native_compilation_s": 0.8161802819995501,
+          "rhs_s": 1.6970803000731394e-05,
+          "rhs_samples_s": [
+            1.6869575003511274e-05,
+            1.7279739997320577e-05,
+            1.6889282000192905e-05,
+            1.7253160000109345e-05,
+            1.6970803000731394e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455405016618897e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.13419723510742188,
+            "rhs_time": 0.30040812492370605,
+            "lag_update_time": 0.003950357437133789,
+            "linear_solver_time": 0.7739531993865967,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.2993495464324951,
+            "jacobian_blocks_time": 0.13360095024108887,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "jacobian_setup_s": 0.007476130002032733,
+          "isolated_reverse_parameter_update_s": 0.2664291379987844
+        },
+        "phasor": {
+          "construction_s": 1.9695199029993091,
+          "simulation_s": 1.1496918289994937,
+          "total_s": 4.658436555000662,
+          "native_compilation_s": 0.07342891300140764,
+          "rhs_s": 1.318675799848279e-05,
+          "rhs_samples_s": [
+            1.3295019001816399e-05,
+            1.318675799848279e-05,
+            1.315031999911298e-05,
+            1.3261636999231997e-05,
+            1.3138808997609885e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455387253050503e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.15801525115966797,
+            "rhs_time": 0.03156304359436035,
+            "lag_update_time": 0.0038716793060302734,
+            "linear_solver_time": 0.8152298927307129,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.030668258666992188,
+            "jacobian_blocks_time": 0.1571669578552246,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "jacobian_setup_s": 1.4657959100004518
+        }
+      },
+      "shared_variables": 1766,
+      "trajectory_max_abs_error": 0.0,
+      "trajectory_max_change": 0.07071826239947576,
+      "per_backend_trajectory_max_error": {
+        "experimental_ml": 0.0,
+        "ml": 0.0,
+        "phasor": 1.785418059056798e-13
+      }
+    },
+    {
+      "warmup": false,
+      "backends": {
+        "phasor": {
+          "construction_s": 1.5841473840009712,
+          "simulation_s": 1.1378197009980795,
+          "total_s": 4.629590143998939,
+          "native_compilation_s": 0.060993748000328196,
+          "rhs_s": 1.3087282997730654e-05,
+          "rhs_samples_s": [
+            1.4154502001474612e-05,
+            1.291668400153867e-05,
+            1.376148000053945e-05,
+            1.3087282997730654e-05,
+            1.284185499753221e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455387253050503e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.15411996841430664,
+            "rhs_time": 0.030181407928466797,
+            "lag_update_time": 0.001300811767578125,
+            "linear_solver_time": 0.8134851455688477,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.02929830551147461,
+            "jacobian_blocks_time": 0.1532740592956543,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "jacobian_setup_s": 1.8466293109995604
+        },
+        "ml": {
+          "construction_s": 0.9750871229989571,
+          "simulation_s": 1.3339396999981545,
+          "total_s": 2.5813310250014183,
+          "native_compilation_s": 0.2641169760026969,
+          "rhs_s": 1.685065899800975e-05,
+          "rhs_samples_s": [
+            1.6753097999753664e-05,
+            1.685499700033688e-05,
+            1.685065899800975e-05,
+            1.6795296000054804e-05,
+            1.6925588999583852e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455405016618897e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.13101553916931152,
+            "rhs_time": 0.2972748279571533,
+            "lag_update_time": 0.0011785030364990234,
+            "linear_solver_time": 0.7651846408843994,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.29621315002441406,
+            "jacobian_blocks_time": 0.13040375709533691,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "jacobian_setup_s": 0.008187226001609815,
+          "isolated_reverse_parameter_update_s": 0.26391669300210197
+        },
+        "experimental_ml": {
+          "construction_s": 0.985939808000694,
+          "simulation_s": 1.0788056429992139,
+          "total_s": 2.3437060530050076,
+          "native_compilation_s": 0.27063017900218256,
+          "rhs_s": 1.668049200088717e-05,
+          "rhs_samples_s": [
+            1.6575907000515146e-05,
+            1.67010900004243e-05,
+            1.6602276002231518e-05,
+            1.676362700163736e-05,
+            1.668049200088717e-05
+          ],
+          "variables": 1766,
+          "explicit_states": 0,
+          "derivative_inputs": 300,
+          "initial_residual_inf": 5.455405016618897e-10,
+          "solver_timers_s": {
+            "jacobian_time": 0.12141561508178711,
+            "rhs_time": 0.051753997802734375,
+            "lag_update_time": 0.0011074542999267578,
+            "linear_solver_time": 0.7631769180297852,
+            "initial_step_time": 0.0,
+            "rhs_algeb_time": 0.0,
+            "rhs_state_time": 0.0,
+            "rhs_evaluation_time": 0.050755977630615234,
+            "jacobian_blocks_time": 0.12077665328979492,
+            "jac_j11_time": 0.0,
+            "jac_j12_time": 0.0,
+            "jac_j21_time": 0.0,
+            "jac_j22_time": 0.0
+          },
+          "jacobian_setup_s": 0.008330423002917087,
+          "isolated_reverse_parameter_update_s": 0.000993623001704691,
+          "refresh_times_s": [
+            0.019487556000967743,
+            0.0009876509975583758
+          ],
+          "rebuild_times_s": [
+            0.27058019600008265
+          ]
+        }
+      },
+      "shared_variables": 1766,
+      "trajectory_max_abs_error": 1.785418059056798e-13,
+      "trajectory_max_change": 0.07071826239961254,
+      "per_backend_trajectory_max_error": {
+        "phasor": 1.785418059056798e-13,
+        "ml": 0.0,
+        "experimental_ml": 0.0
+      }
+    }
+  ],
+  "preparation_s": 10.152122322997457,
+  "buses": 39,
+  "generators": 10,
+  "source_sha256": "5ee1b56bb93b7d8ea7929126b2c7e1b475d59c64e6b5fb5c692b939c7dca6bf9",
+  "disturbance": {
+    "load": "Load1@bus 0",
+    "time_s": 0.05,
+    "parameter": "Pl0",
+    "before_pu": -0.976,
+    "after_pu": -0.98576
+  },
+  "medians": {
+    "phasor": {
+      "construction_s": 1.9695199029993091,
+      "native_compilation_s": 0.060993748000328196,
+      "simulation_s": 1.1496918289994937,
+      "total_s": 4.658436555000662,
+      "rhs_s": 1.3087282997730654e-05,
+      "transient_rhs_time_s": 0.03156304359436035,
+      "transient_jacobian_time_s": 0.15801525115966797,
+      "transient_linear_solver_time_s": 0.8152298927307129
+    },
+    "ml": {
+      "construction_s": 0.9750871229989571,
+      "native_compilation_s": 0.2641169760026969,
+      "simulation_s": 1.3339396999981545,
+      "total_s": 2.5813310250014183,
+      "rhs_s": 1.685065899800975e-05,
+      "transient_rhs_time_s": 0.29746508598327637,
+      "transient_jacobian_time_s": 0.13101553916931152,
+      "transient_linear_solver_time_s": 0.7651846408843994,
+      "isolated_reverse_parameter_update_s": 0.26494806700065965
+    },
+    "experimental_ml": {
+      "construction_s": 0.985939808000694,
+      "native_compilation_s": 0.27051960500102723,
+      "simulation_s": 1.0853870010032551,
+      "total_s": 2.3526375720030046,
+      "rhs_s": 1.668049200088717e-05,
+      "transient_rhs_time_s": 0.051928043365478516,
+      "transient_jacobian_time_s": 0.12141561508178711,
+      "transient_linear_solver_time_s": 0.771294355392456,
+      "isolated_reverse_parameter_update_s": 0.0009881129990390036
+    }
+  }
+}

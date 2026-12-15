@@ -163,8 +163,18 @@ def build_consistent_emt_tangent(
         derivative = -(continuous_jacobian[:n_diff, :n_state] @ basis
                        + continuous_jacobian[:n_diff, n_state:] @ algebraic)
         return ConsistentEmtTangent(basis=basis, initial_derivative_map=derivative @ basis.T)
-    gx = gx_sparse.toarray()
-    gz = gz_sparse.toarray()
+    gx_physical = gx_sparse.toarray()
+    gz_physical = gz_sparse.toarray()
+    # Limiter lifts can mix unit coefficients with bounds near 1e6. Row
+    # equilibration preserves the constraint manifold while protecting rank
+    # decisions and the algebraic solve from those arbitrary equation scales.
+    magnitude = np.maximum(np.max(np.abs(gx_physical), axis=1, initial=0.),
+                           np.max(np.abs(gz_physical), axis=1, initial=0.))
+    row_scale = np.ones(n_alg)
+    nonzero = magnitude > 0.
+    row_scale[nonzero] = 1. / magnitude[nonzero]
+    gx = row_scale[:, None] * gx_physical
+    gz = row_scale[:, None] * gz_physical
 
     if n_alg:
         uz, sz, vzh = la.svd(gz, full_matrices=True)
@@ -190,7 +200,14 @@ def build_consistent_emt_tangent(
         algebraic = -(vzh[:rank_z, :].T / sz[:rank_z]) @ (uz[:, :rank_z].T @ gx @ basis)
     else:
         algebraic = np.zeros((n_alg, basis.shape[1]))
-    residual = gx @ basis + gz @ algebraic
+    # Refine against the original equations, not just the scaled system. This
+    # removes cancellation from large limiter coefficients without weakening the
+    # physical residual check or changing the admissible perturbation space.
+    residual = gx_physical @ basis + gz_physical @ algebraic
+    if rank_z:
+        algebraic -= (vzh[:rank_z, :].T / sz[:rank_z]) @ (
+            uz[:, :rank_z].T @ (row_scale[:, None] * residual))
+        residual = gx_physical @ basis + gz_physical @ algebraic
     if residual.size and np.linalg.norm(residual, ord=np.inf) > 1e-7:
         raise ValueError("Initial tangent does not satisfy the algebraic constraints")
 

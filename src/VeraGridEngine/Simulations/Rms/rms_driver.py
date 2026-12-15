@@ -48,6 +48,15 @@ def _collect_rms_group_parameter_values(problem: RmsProblemDae | RmsProblemDaeVe
         # the same information entry for every event-group snapshot.
         logger=None,
     )
+    parameter_owners = getattr(problem, "_event_parameter_device_idtags", None)
+    if parameter_owners is None:
+        parameter_owners = {
+            parameter.uid: device.idtag
+            for device in grid.get_all_elements_iter()
+            if hasattr(device, "rms_model")
+            for block in device.rms_model.get_all_blocks()
+            for parameter in block.event_dict
+        }
     event_parameter_count: int = len(problem._variable_parameters)
     parameter_index: int
 
@@ -56,7 +65,7 @@ def _collect_rms_group_parameter_values(problem: RmsProblemDae | RmsProblemDaeVe
     if problem._variable_parameters_values is not None:
         for parameter_index in range(event_parameter_count):
             parameter_var = problem._variable_parameters[parameter_index]
-            device_idtag: str | None = problem._event_parameter_device_idtags.get(parameter_var.uid, None)
+            device_idtag: str | None = parameter_owners.get(parameter_var.uid)
             if device_idtag is not None:
                 parameter_key: str = str(device_idtag) + ":" + str(parameter_var.name)
                 parameter_values[parameter_key] = float(problem._variable_parameters_values[parameter_index])
@@ -130,7 +139,8 @@ class RmsSimulationDriver(DriverTemplate):
         :raises ValueError: When the problem type has no Backward Euler solver.
         """
         solver: BackEulerImplicitIntegration | BackEulerImplicitIntegrationVec | BackEulerImplicitIntegrationFullVec
-        if self.options.problem_type == RmsProblemTypes.PowerBalance:
+        if self.options.problem_type in (RmsProblemTypes.PowerBalance, RmsProblemTypes.CurrentBalance,
+                                         RmsProblemTypes.Multilinear):
             solver = BackEulerImplicitIntegration(
                 problem=problem,
                 t0=0,
@@ -296,8 +306,8 @@ class RmsSimulationDriver(DriverTemplate):
                 try:
                     t, y, well_initialized, converged = solver.simulate()
                 finally:
-                    problem._set_manufacturer_native_runtime_session(None)
                     if native_session is not None:
+                        problem._set_manufacturer_native_runtime_session(None)
                         native_session.close()
                     else:
                         pass

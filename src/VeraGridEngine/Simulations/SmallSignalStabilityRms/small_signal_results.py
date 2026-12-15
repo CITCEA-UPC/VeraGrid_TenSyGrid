@@ -128,6 +128,8 @@ class SmallSignalStabilityRmsResults(ResultsTemplate):
             ResultTypes.RightEigenvectors,
             ResultTypes.Modes,
             ResultTypes.ParticipationFactors,
+            ResultTypes.SDomainPlot,
+            ResultTypes.SDomainPlotHz,
         ])
 
         ResultsTemplate.__init__(
@@ -194,17 +196,16 @@ class SmallSignalStabilityRmsResults(ResultsTemplate):
 
                 return ResultsTable(
                     data=self.state_matrix,
-                    index=np.array([f"Equation {i}" for i in range(len(self.eigenvalues))], dtype=np.str_),
+                    index=np.array([f"Equation {i}" for i in range(self.state_matrix.shape[0])], dtype=np.str_),
                     columns=np.array(self.stat_vars_array.astype(str), dtype=np.str_),
                     title="State Matrix",
                     idx_device_type=DeviceType.NoDevice,
                     cols_device_type=DeviceType.NoDevice
                 )
             else:
-                # TODO: adapt to generalized!
                 return ResultsTable(
                     data=self.state_matrix,
-                    index=np.array([f"Equation {i}" for i in range(len(self.eigenvalues))], dtype=np.str_),
+                    index=np.array([f"Equation {i}" for i in range(self.state_matrix.shape[0])], dtype=np.str_),
                     columns=np.array(list(self.stat_vars_array.astype(str)) + list(self.algebraic_vars_array.astype(str)), dtype=np.str_),
                     title="State Matrix",
                     idx_device_type=DeviceType.NoDevice,

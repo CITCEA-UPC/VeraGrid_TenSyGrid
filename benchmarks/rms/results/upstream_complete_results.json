@@ -1,0 +1,58 @@
+{
+  "engine": "/home/pablo/Desktop/eroots/VeraGrid/src/VeraGridEngine/api.py",
+  "runs": [
+    {
+      "warmup": true,
+      "construction_s": 1.6460841949992755,
+      "rhs_s": 0.001068795073999354,
+      "simulation_s": 2.906619141002011,
+      "variables": 2070,
+      "derivatives": 300,
+      "jacobian_evaluations": 1,
+      "reuse_hits": 1451
+    },
+    {
+      "warmup": false,
+      "construction_s": 1.6178399639975396,
+      "rhs_s": 0.0010600727700002608,
+      "simulation_s": 2.7479587180023373,
+      "variables": 2070,
+      "derivatives": 300,
+      "jacobian_evaluations": 1,
+      "reuse_hits": 1451
+    },
+    {
+      "warmup": false,
+      "construction_s": 1.618496408998908,
+      "rhs_s": 0.001069196460000967,
+      "simulation_s": 2.624202854000032,
+      "variables": 2070,
+      "derivatives": 300,
+      "jacobian_evaluations": 1,
+      "reuse_hits": 1451
+    },
+    {
+      "warmup": false,
+      "construction_s": 1.6422027879998495,
+      "rhs_s": 0.001075250034002238,
+      "simulation_s": 2.809856512998522,
+      "variables": 2070,
+      "derivatives": 300,
+      "jacobian_evaluations": 1,
+      "reuse_hits": 1451
+    }
+  ],
+  "compatibility_shim": "Empty raw Jacobian blocks supplied for fully implicit equations; upstream source untouched",
+  "case": "Serialized complete IEEE39 fixture from TenSyGrid; same equations, initialization fixes and load step; upstream DAE and integrator unchanged",
+  "medians": {
+    "construction_s": 1.618496408998908,
+    "rhs_s": 0.001069196460000967,
+    "simulation_s": 2.7479587180023373,
+    "jacobian_evaluations": 1.0,
+    "reuse_hits": 1451.0
+  },
+  "ml_trajectory_max_abs_error": 1.3449859073699777e-09,
+  "shared_variables": 1766,
+  "checkout_note": "Local upstream checkout at 7ec7fd3455, including pre-existing staged rms_problem_dae.py edits; no upstream source modified by this benchmark.",
+  "dae_source_sha256": "cf6c3b36b5d51f4fe18d0dcd14fd544a5967d9fde5712d38af843bee988fa855"
+}
