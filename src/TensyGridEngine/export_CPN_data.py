@@ -39,6 +39,7 @@ import sys
 from pathlib import Path
 
 import scipy
+from scipy import sparse
 import numpy as np
 
 project_base = Path(__file__).resolve().parents[2]
@@ -46,18 +47,90 @@ src_path = project_base / "src"
 if str(src_path) not in sys.path:
     sys.path.insert(0, str(src_path))
 
-from TensyGridEngine.cpn_utils import build_problems, process_cpn_system, compute_jacobian_from_S
+from TensyGridEngine.cpn_utils import (
+    CPN_DECIMALS,
+    _clean_float,
+    build_problems_RMS,
+    build_problems_EMT,
+    process_cpn_system,
+    compute_jacobian_from_S,
+)
 
 
 # ── Helpers ──
 
-def _export_excel(cpn, problem, x0, n_eqs, n_vars, n_mon, rank_Phi, F, J, grid_stem=""):
+def _compute_cpn_dae_diagnostics(cpn, J, rank_Phi: int, zero_derivatives: bool) -> dict:
+    """Compute variable partition, Jacobian rank, and continuous DAE pencil well-posedness."""
+    n_eqs = cpn.Phi.shape[0]
+    n_total_vars = cpn.S.shape[0]
+    sa_idx = [i for i, s in enumerate(cpn.var_source) if s in ("base_state", "algebraic")]
+    deriv_idx = [i for i, s in enumerate(cpn.var_source) if s not in ("base_state", "algebraic")]
+    n_sa_vars = len(sa_idx)
+    n_diff_vars = len(deriv_idx)
+
+    J_csc = J.tocsc() if hasattr(J, "tocsc") else sparse.csc_matrix(J)
+    rank_J = int(np.linalg.matrix_rank(J_csc.toarray())) if J_csc.size > 0 else 0
+
+    if not zero_derivatives and n_diff_vars > 0:
+        name_to_sa = {cpn.vars_list[i]: k for k, i in enumerate(sa_idx)}
+        unmapped_derivs = [di for di in deriv_idx if cpn.var_source[di] not in name_to_sa]
+        n_eff_vars = n_sa_vars + len(unmapped_derivs)
+        unmapped_col = {di: n_sa_vars + idx for idx, di in enumerate(unmapped_derivs)}
+
+        A = sparse.lil_matrix((n_eqs, n_eff_vars), dtype=float)
+        A[:, :n_sa_vars] = J_csc[:, sa_idx]
+        E = sparse.lil_matrix((n_eqs, n_eff_vars), dtype=float)
+        for di in deriv_idx:
+            col = name_to_sa.get(cpn.var_source[di], unmapped_col.get(di))
+            if col is not None:
+                E[:, col] += J_csc[:, di]
+
+        s = 1.0
+        J_dae = (A.tocsc() + s * E.tocsc()).toarray()
+        rank_J_dae = int(np.linalg.matrix_rank(J_dae)) if J_dae.size > 0 else 0
+        is_well_posed = (rank_J_dae == n_eqs == n_eff_vars)
+        phi_well_determined = (rank_Phi == n_eqs == n_eff_vars)
+        if is_well_posed:
+            status = "well-determined (DAE)"
+        elif rank_J_dae < n_eff_vars:
+            status = f"UNDERDETERMINED ({n_eff_vars - rank_J_dae} free variables)"
+        else:
+            status = f"OVERDETERMINED ({n_eqs - rank_J_dae} redundant equations)"
+    else:
+        n_eff_vars = n_total_vars
+        rank_J_dae = rank_J
+        is_well_posed = (rank_J == n_eqs == n_total_vars)
+        phi_well_determined = (rank_Phi == n_eqs == n_total_vars)
+        if is_well_posed:
+            status = "well-determined"
+        elif rank_J < n_total_vars:
+            status = f"UNDERDETERMINED ({n_total_vars - rank_J} free variables)"
+        else:
+            status = f"OVERDETERMINED ({n_eqs - rank_J} redundant equations)"
+
+    return {
+        "n_eqs": n_eqs,
+        "n_sa_vars": n_sa_vars,
+        "n_diff_vars": n_diff_vars,
+        "n_total_vars": n_total_vars,
+        "n_eff_vars": n_eff_vars,
+        "rank_Phi": int(rank_Phi),
+        "rank_J": rank_J,
+        "rank_J_dae": rank_J_dae,
+        "is_well_posed": is_well_posed,
+        "phi_well_determined": phi_well_determined,
+        "status": status,
+    }
+
+
+def _export_excel(cpn, problem, x0, n_eqs, n_vars, n_mon, rank_Phi, F, J, grid_stem="",
+                  result_files=None, diag=None, zero_derivatives: bool = True):
     """Write S, Phi, equations, variables, and Jacobian to an .xlsx workbook."""
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
 
-    out_dir = Path('CPN1_computations')
+    out_dir = Path(__file__).resolve().parent / 'CPN1_computations'
     out_dir.mkdir(exist_ok=True)
     stem = grid_stem or str(problem.grid)
     filepath = out_dir / f'{stem}_stats.xlsx'
@@ -89,26 +162,70 @@ def _export_excel(cpn, problem, x0, n_eqs, n_vars, n_mon, rank_Phi, F, J, grid_s
 
     ws = wb.active
     ws.title = 'Summary'
-    rows = [
-        ('Grid', str(problem.grid)),
-        ('n_eqs', n_eqs),
-        ('n_vars', n_vars),
-        ('n_mon', n_mon),
-        ('Rank(Phi)', rank_Phi),
-        ('Well-determined', rank_Phi == n_vars),
-    ]
+    if diag is None:
+        diag = _compute_cpn_dae_diagnostics(cpn, J, rank_Phi, zero_derivatives=zero_derivatives)
+    if not zero_derivatives and diag["n_diff_vars"] > 0:
+        rows = [
+            ('Grid', str(problem.grid)),
+            ('n_eqs', n_eqs),
+            ('n_vars (state + algebraic)', diag["n_sa_vars"]),
+            ('n_diff_vars (dx/dt)', diag["n_diff_vars"]),
+            ('n_total_columns (vars + diff)', diag["n_total_vars"]),
+            ('n_mon', n_mon),
+            ('zero_derivatives', False),
+            ('Rank(Phi)', rank_Phi),
+            ('Rank(Jacobian)', diag["rank_J"]),
+            ('Rank(DAE Pencil J_x + s*J_dx)', diag["rank_J_dae"]),
+            ('Physically Correct (well-posed DAE)', diag["is_well_posed"]),
+            ('Well-determined (Phi)', diag["phi_well_determined"]),
+            ('Status', diag["status"]),
+        ]
+    else:
+        rows = [
+            ('Grid', str(problem.grid)),
+            ('n_eqs', n_eqs),
+            ('n_vars', n_vars),
+            ('n_mon', n_mon),
+            ('Rank(Phi)', rank_Phi),
+            ('Rank(Jacobian)', diag["rank_J"]),
+            ('Physically Correct (rank_J == n_vars)', diag["is_well_posed"]),
+            ('Well-determined (Phi)', diag["phi_well_determined"]),
+            ('Status', diag["status"]),
+        ]
+    if result_files:
+        for k, v in result_files.items():
+            rows.append((k, v))
     _write_header(ws, ['Property', 'Value'])
     for r, (k, v) in enumerate(rows, 2):
         ws.cell(row=r, column=1, value=k).font = Font(bold=True)
         ws.cell(row=r, column=2, value=v)
     _auto_width(ws)
 
+    name_to_idx = {v: i for i, v in enumerate(cpn.vars_list)}
     ws = wb.create_sheet('Variables')
-    _write_header(ws, ['idx', 'name', 'x0'])
+    _write_header(ws, ['idx', 'name', 'source', 'derives_from', 'derives_from_idx', 'x0'])
     for i, var in enumerate(cpn.vars_list):
+        src = cpn.var_source[i] if i < len(cpn.var_source) else ''
+        if src in ('base_state', 'algebraic'):
+            source_kind, derives_from, derives_from_idx = src, '', None
+        else:
+            source_kind, derives_from = 'derivative', src
+            derives_from_idx = name_to_idx.get(src)
         ws.cell(row=i + 2, column=1, value=i)
         ws.cell(row=i + 2, column=2, value=var)
-        ws.cell(row=i + 2, column=3, value=float(x0[i]) if i < len(x0) else None)
+        ws.cell(row=i + 2, column=3, value=source_kind)
+        ws.cell(row=i + 2, column=4, value=derives_from)
+        ws.cell(row=i + 2, column=5, value=derives_from_idx)
+        ws.cell(row=i + 2, column=6, value=_clean_float(x0[i]) if i < len(x0) else None)
+    _auto_width(ws)
+
+    ws = wb.create_sheet('Variable sources')
+    _write_header(ws, ['idx', 'name', 'derives_from'])
+    for i, var in enumerate(cpn.vars_list):
+        src = cpn.var_source[i] if i < len(cpn.var_source) else ''
+        ws.cell(row=i + 2, column=1, value=i)
+        ws.cell(row=i + 2, column=2, value=var)
+        ws.cell(row=i + 2, column=3, value=src)
     _auto_width(ws)
 
     ws = wb.create_sheet('Equations')
@@ -125,7 +242,7 @@ def _export_excel(cpn, problem, x0, n_eqs, n_vars, n_mon, rank_Phi, F, J, grid_s
         row_num = ws.max_row + 1
         ws.cell(row=row_num, column=1, value=int(r))
         ws.cell(row=row_num, column=2, value=int(c))
-        ws.cell(row=row_num, column=3, value=float(v))
+        ws.cell(row=row_num, column=3, value=_clean_float(v))
     _auto_width(ws)
 
     ws = wb.create_sheet('Phi_coo')
@@ -135,7 +252,7 @@ def _export_excel(cpn, problem, x0, n_eqs, n_vars, n_mon, rank_Phi, F, J, grid_s
         row_num = ws.max_row + 1
         ws.cell(row=row_num, column=1, value=int(r))
         ws.cell(row=row_num, column=2, value=int(c))
-        ws.cell(row=row_num, column=3, value=float(v))
+        ws.cell(row=row_num, column=3, value=_clean_float(v))
     _auto_width(ws)
 
     ws = wb.create_sheet('Jacobian')
@@ -146,7 +263,7 @@ def _export_excel(cpn, problem, x0, n_eqs, n_vars, n_mon, rank_Phi, F, J, grid_s
         for j in range(J_dense.shape[1]):
             val = J_dense[i, j]
             if abs(val) > 1e-15:
-                ws.cell(row=i + 2, column=j + 2, value=round(val, 6))
+                ws.cell(row=i + 2, column=j + 2, value=_clean_float(val))
     _auto_width(ws)
 
     wb.save(filepath)
@@ -192,10 +309,15 @@ def _tokenize_eq(eq_str: str):
         name = m.group(0)
         j = i + len(name)
         if s[j:j + 2] == '**':
-            d = _re.compile(r'\d+').match(s, j + 2)
+            d = _re.compile(r'[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?').match(s, j + 2)
             toks.append(('var', name))
-            toks.append(('pow', str(int(d.group(0)))))
-            i = d.end()
+            if d:
+                exp_str = d.group(0)
+                exp_val = float(exp_str)
+                toks.append(('pow', str(int(exp_val)) if exp_val.is_integer() else exp_str))
+                i = d.end()
+            else:
+                i = j + 2
         else:
             toks.append(('var', name))
             i = j
@@ -207,6 +329,7 @@ class _ParseErr(Exception):
 
 
 def _num_tex(v: float) -> str:
+    v = _clean_float(v)
     if v == 0:
         return '0'
     a = abs(v)
@@ -262,7 +385,8 @@ def _parse_expr(toks):
             nxt = peek()
             if nxt and nxt[0] == 'pow':
                 pos += 1
-                exp = int(nxt[1])
+                exp_val = float(nxt[1])
+                exp = int(exp_val) if exp_val.is_integer() else exp_val
             node = ('var', t[1], exp)
             return ('neg', node) if sgn < 0 else node
         if t[0] == 'op' and t[1] == '(':
@@ -496,7 +620,8 @@ def _render_plain(node) -> str:
     """Render an AST back to the original equation string syntax."""
     typ = node[0]
     if typ == 'num':
-        return f'({repr(float(node[1]))})'
+        v = _clean_float(node[1])
+        return f'({int(v) if float(v).is_integer() else v})'
     if typ == 'var':
         _, name, exp = node
         return f'({name})' if exp == 1 else f'({name}**{exp})'
@@ -568,13 +693,17 @@ def _eq_to_latex(eq_str, alias_map, max_width: int = 165) -> str:
     return r'\begin{equation}\begin{aligned}' + '\n' + body + '\n' + r'\end{aligned}\end{equation}'
 
 
-def _fmt_cell(v, precision: int = 6) -> str:
+def _fmt_cell(v, precision: int = CPN_DECIMALS) -> str:
     return f'{float(v):.{precision}f}'
 
 
-def _export_latex_pdf(cpn, problem, x0, n_eqs, n_vars, n_mon, rank_Phi, F, J, grid_stem=""):
+def _export_latex_pdf(cpn, problem, x0, n_eqs, n_vars, n_mon, rank_Phi, F, J, grid_stem="",
+                      diag=None, zero_derivatives: bool = True):
     """Generate a LaTeX report (equations, pinned vars, S/Phi info) and compile it to PDF."""
     import subprocess
+
+    if diag is None:
+        diag = _compute_cpn_dae_diagnostics(cpn, J, rank_Phi, zero_derivatives=zero_derivatives)
 
     out_dir = Path(__file__).resolve().parent / 'CPN1_computations'
     out_dir.mkdir(exist_ok=True)
@@ -590,15 +719,29 @@ def _export_latex_pdf(cpn, problem, x0, n_eqs, n_vars, n_mon, rank_Phi, F, J, gr
     )
     pinned_count = len(cpn.pinned_vars)
 
-    summary_rows = '\n'.join([
+    summary_lines = [
         f'Grid & \\texttt{{{_latex_escape(str(problem.grid))}}} \\\\',
         f'$n_{{\\text{{eqs}}}}$ & {n_eqs} \\\\',
-        f'$n_{{\\text{{vars}}}}$ & {n_vars} \\\\',
+    ]
+    if not zero_derivatives and diag["n_diff_vars"] > 0:
+        summary_lines.extend([
+            f'$n_{{\\text{{vars}}}}$ (state+alg) & {diag["n_sa_vars"]} \\\\',
+            f'$n_{{\\text{{diff}}}}$ ($dx/dt$) & {diag["n_diff_vars"]} (total cols: {diag["n_total_vars"]}) \\\\',
+        ])
+    else:
+        summary_lines.append(f'$n_{{\\text{{vars}}}}$ & {n_vars} \\\\')
+    summary_lines.extend([
         f'$n_{{\\text{{mon}}}}$ & {n_mon} \\\\',
         r'$\mathrm{rank}(\Phi)$ & ' + str(rank_Phi) + r' \\',
-        r'Well-determined & ' + (r'\textbf{yes}' if rank_Phi == n_vars else r'\textbf{no}') + r' \\',
+        r'$\mathrm{rank}(J)$ & ' + str(diag["rank_J"]) + r' \\',
+    ])
+    if not zero_derivatives and diag["n_diff_vars"] > 0:
+        summary_lines.append(r'$\mathrm{rank}(J_{\text{DAE}})$ & ' + str(diag["rank_J_dae"]) + r' \\')
+    summary_lines.extend([
+        r'Well-determined & ' + (r'\textbf{yes}' if diag["is_well_posed"] else r'\textbf{no}') + r' \\',
         r'Pinned variables & ' + str(pinned_count) + r' \\',
     ])
+    summary_rows = '\n'.join(summary_lines)
 
     raw_eqs = '\n'.join(_eq_to_latex(e, alias_map) for e in cpn.raw_eqs_list)
     final_eqs = '\n'.join(_eq_to_latex(e, alias_map) for e in cpn.eqs_list)
@@ -697,8 +840,7 @@ Property & Value \\\\
 \end{{tabular}}
 
 \section{{Original equations}}
-Equations as derived before simplification (after parameter substitution and
-$dx/dt = 0$), each equal to zero.
+Equations as derived before simplification (after parameter substitution{' and $dx/dt = 0$' if zero_derivatives else ''}), each equal to zero.
 
 {raw_eqs}
 
@@ -772,8 +914,11 @@ def run_small_signal_from_driver(problem, pf_results, rms_options):
     driver.problem = problem
     driver.k = problem.get_states_number()
     driver.run()
+    state_vars = problem.state_and_algebraic_vars
+    if callable(state_vars):
+        state_vars = state_vars()
     state_var_names = [str(v.name) if hasattr(v, 'name') else f"state_{i}"
-                       for i, v in enumerate(problem.state_and_algebraic_vars)]
+                       for i, v in enumerate(state_vars)]
     return driver.results.eigenvalues, driver.results.participation_factors, state_var_names
 
 
@@ -783,7 +928,9 @@ def main(grid_file: str = "red_enana.gridcal",
          SIMPLIFY: bool = True,
          ZERO_DERIVATIVES: bool = True,
          EXPORT_EXCEL: bool = True,
-         EXPORT_PDF: bool = True) -> None:
+         EXPORT_PDF: bool = True,
+         model: str = "RMS",
+         EXPAND_MONOMIALS: bool = False) -> None:
     """Build the CPN1 steady-state system and export to .mat.
 
     Parameters
@@ -798,24 +945,58 @@ def main(grid_file: str = "red_enana.gridcal",
         Export an .xlsx workbook alongside the .mat file.
     EXPORT_PDF : bool, default True
         Export a LaTeX-compiled PDF report alongside the .mat file.
+    model : str, default "RMS"
+        Model-loading pipeline: "RMS" or "EMT".
+    EXPAND_MONOMIALS : bool, default False
+        If True, expand affine-factor monomials into fully developed binary
+        monomials (S entries in {0,1}, equations like c + a*x*y + ...).
     """
     grid_filename = sys.argv[1] if len(sys.argv) > 1 else grid_file
-    problem_ml, pf_results, rms_options_ml = build_problems(grid_filename=grid_filename)
+    model = sys.argv[2] if len(sys.argv) > 2 else model
+
+    if model.upper() == "RMS":
+        problem_ml, pf_results, rms_options_ml = build_problems_RMS(grid_filename=grid_filename)
+    elif model.upper() == "EMT":
+        problem_ml, pf_results, rms_options_ml = build_problems_EMT(grid_filename=grid_filename)
+    else:
+        raise ValueError(f"Unknown model '{model}'. Use 'RMS' or 'EMT'.")
 
     problem_ml.build_multilinear_matrices()
 
     print(f"[INFO] Original S: {problem_ml.S.shape}, Phi: {problem_ml.Phi.shape}")
     print(f"[INFO] Parameters: {len(problem_ml._constant_parameters)} constant, {len(problem_ml._variable_parameters)} variable")
 
-    cpn = process_cpn_system(problem_ml, jaume_flag=SIMPLIFY, zero_derivatives=ZERO_DERIVATIVES)
+    cpn = process_cpn_system(problem_ml, jaume_flag=SIMPLIFY, zero_derivatives=ZERO_DERIVATIVES,
+                              expand_monomials=EXPAND_MONOMIALS)
 
     n_eqs = cpn.Phi.shape[0]
     n_vars = cpn.S.shape[0]
     n_mon = cpn.S.shape[1]
     rank_Phi = np.linalg.matrix_rank(cpn.Phi.toarray())
 
-    print(f"[RESULT] Equations: {n_eqs}, Variables: {n_vars}, Monomials: {n_mon}, Rank(Phi): {rank_Phi}")
-    print(f"[RESULT] System is {'well-determined' if rank_Phi == n_vars else 'UNDERDETERMINED (rank < n_vars)'}")
+    # The meaningful rank for solvability is the rank of the Jacobian of the
+    # CPN equations w.r.t. the variables, not the row rank of Phi (which is a
+    # coefficient matrix over monomials).
+    x0 = cpn.x0[cpn.orig_keep_idx]
+    F = compute_jacobian_from_S(cpn.S, x0)
+    J = cpn.Phi @ F.T
+    J_dense = J.toarray() if hasattr(J, "toarray") else np.asarray(J)
+    diag = _compute_cpn_dae_diagnostics(cpn, J, rank_Phi, zero_derivatives=ZERO_DERIVATIVES)
+    rank_J = diag["rank_J"]
+    status = diag["status"]
+
+    if not ZERO_DERIVATIVES and diag["n_diff_vars"] > 0:
+        print(
+            f"[RESULT] Equations: {n_eqs}, Variables: {diag['n_sa_vars']} (state+alg) + "
+            f"{diag['n_diff_vars']} (dx/dt) = {diag['n_total_vars']} cols, "
+            f"Monomials: {n_mon}, Rank(Phi): {rank_Phi}"
+        )
+        print(f"[RESULT] Rank(Jacobian): {rank_J}  (shape {J_dense.shape[0]}x{J_dense.shape[1]})")
+        print(f"[RESULT] Rank(DAE Pencil J_x + s*J_dx): {diag['rank_J_dae']}  (shape {n_eqs}x{diag['n_eff_vars']})")
+    else:
+        print(f"[RESULT] Equations: {n_eqs}, Variables: {n_vars}, Monomials: {n_mon}, Rank(Phi): {rank_Phi}")
+        print(f"[RESULT] Rank(Jacobian): {rank_J}  (shape {J_dense.shape[0]}x{J_dense.shape[1]})")
+    print(f"[RESULT] System is {status}")
     print(f"[PINNED] Trivial variables fixed during simplification: {cpn.pinned_vars}")
 
     eqs_array = np.array([_clean_eq_str(str(eq)) for eq in cpn.eqs_list], dtype=object)
@@ -823,40 +1004,69 @@ def main(grid_file: str = "red_enana.gridcal",
     vars_array = np.array(cpn.vars_list, dtype=object)
     output_dir: Path = Path(__file__).resolve().parent / "CPN1_computations"
     output_dir.mkdir(exist_ok=True)
-    output_path: Path = output_dir / f"CPN1_{Path(grid_filename).stem}.mat"
+    suffix = "_expanded" if EXPAND_MONOMIALS else ""
+    file_stem = f"{Path(grid_filename).stem}_problem{model.upper()}{suffix}"
+    output_path: Path = output_dir / f"CPN1_{file_stem}.mat"
+    pinned_names = np.array(list(cpn.pinned_vars.keys()), dtype=object)
+    pinned_values = np.array(list(cpn.pinned_vars.values()), dtype=float)
     scipy.io.savemat(str(output_path), {
         'S': cpn.S,
         'Phi': cpn.Phi,
         'eqs': eqs_array,
         'var': vars_array,
-        'pinned_vars': cpn.pinned_vars
+        'pinned_var_names': pinned_names,
+        'pinned_var_values': pinned_values,
+        'var_source': np.array(cpn.var_source, dtype=object),
     })
 
     print(f"CPN1 file saved: {output_path}")
 
+    mat_name = output_path.name
+    xlsx_name = f"{file_stem}_stats.xlsx"
+    pdf_name = f"{file_stem}_report.pdf"
+
     if EXPORT_EXCEL:
-        x0 = cpn.x0[cpn.orig_keep_idx]
-        F = compute_jacobian_from_S(cpn.S, x0)
-        J = cpn.Phi @ F.T
         _export_excel(
             cpn=cpn, problem=problem_ml, x0=x0,
-            grid_stem=Path(grid_filename).stem,
+            grid_stem=file_stem,
             n_eqs=n_eqs, n_vars=n_vars, n_mon=n_mon,
             rank_Phi=rank_Phi, F=F, J=J,
+            result_files={"mat_file": mat_name, "xlsx_file": xlsx_name,
+                          "pdf_file": pdf_name if EXPORT_PDF else ""},
+            diag=diag,
+            zero_derivatives=ZERO_DERIVATIVES,
         )
 
     if EXPORT_PDF:
-        x0 = cpn.x0[cpn.orig_keep_idx]
-        F = compute_jacobian_from_S(cpn.S, x0)
-        J = cpn.Phi @ F.T
         _export_latex_pdf(
             cpn=cpn, problem=problem_ml, x0=x0,
-            grid_stem=Path(grid_filename).stem,
+            grid_stem=file_stem,
             n_eqs=n_eqs, n_vars=n_vars, n_mon=n_mon,
             rank_Phi=rank_Phi, F=F, J=J,
+            diag=diag,
+            zero_derivatives=ZERO_DERIVATIVES,
         )
+
+    return {
+        "grid": Path(grid_filename).stem,
+        "model": model.upper(),
+        "expanded": bool(EXPAND_MONOMIALS),
+        "mat": mat_name,
+        "xlsx": xlsx_name if EXPORT_EXCEL else "",
+        "pdf": pdf_name if EXPORT_PDF else "",
+        "n_eqs": n_eqs,
+        "n_sa_vars": diag["n_sa_vars"],
+        "n_diff_vars": diag["n_diff_vars"],
+        "n_vars": n_vars,
+        "n_mon": n_mon,
+        "rank_J": rank_J,
+        "rank_J_dae": diag["rank_J_dae"],
+        "is_well_posed": diag["is_well_posed"],
+        "status": status,
+    }
 
 
 if __name__ == "__main__":
     # Entry point: export CPN1 system for the given grid with default flags
-    main("red_enana.gridcal", True, True, True, True)
+    main("IEEE 9 Bus EMT.veragrid", False, False,
+         True, True, "EMT")

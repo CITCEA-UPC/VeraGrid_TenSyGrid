@@ -87,15 +87,21 @@ def _set_event_constant_by_name(block: Any, var_factory: Any, var_name: str, val
     if var_name.endswith(suffix):
         candidate_names.add(var_name[:-len(suffix)])
 
-    for variable in list(block.event_dict.keys()) + list(block.parameters.keys()):
-        if variable.name in candidate_names:
-            block.event_dict[variable] = var_factory.add_const(value)
-            return
+    for blk in block.get_all_blocks():
+        for variable in list(blk.event_dict.keys()):
+            if variable.name in candidate_names:
+                blk.event_dict[variable] = var_factory.add_const(value)
+                return
+        for variable in list(blk.parameters.keys()):
+            if variable.name in candidate_names:
+                blk.parameters[variable] = var_factory.add_const(value)
+                return
 
-    for variable in list(block.api_obj_mapping.values()):
-        if variable is not None and variable.name in candidate_names:
-            block.event_dict[variable] = var_factory.add_const(value)
-            return
+    for blk in block.get_all_blocks():
+        for variable in list(blk.api_obj_mapping.values()):
+            if variable is not None and variable.name in candidate_names:
+                blk.event_dict[variable] = var_factory.add_const(value)
+                return
 
     raise KeyError(f"Variable '{var_name}' was not found in block '{block.name}'")
 
@@ -151,11 +157,19 @@ def attach_emt_models(
     multilinear_controls: bool = True,
     multilinear_machine: bool = True,
     governor_k: float = 40.0,
+    skip_existing: bool = False,
 ) -> None:
+    def _has_emt(dev) -> bool:
+        return skip_existing and getattr(dev, "emt_model", None) is not None and not dev.emt_model.empty()
+
     for bus in grid.buses:
+        if _has_emt(bus):
+            continue
         get_bus_emt_template(grid=grid, bus=bus)
 
     for idx, generator in enumerate(grid.generators, start=1):
+        if _has_emt(generator):
+            continue
         generator_factory = (
             get_complete_generator_template_emt_multilinear
             if multilinear_machine else get_complete_generator_template_emt
@@ -172,6 +186,8 @@ def attach_emt_models(
             model.set_parameter_in_model(var_name="K", new_value=governor_k)
 
     for transformer in grid.transformers2w:
+        if _has_emt(transformer):
+            continue
         model = get_series_transformer_emt_template(
             vf=grid.var_factory,
             name=transformer.name,
@@ -182,10 +198,14 @@ def attach_emt_models(
         set_emt_model(device=transformer, model=model, var_factory=grid.var_factory)
 
     for line in grid.lines:
+        if _has_emt(line):
+            continue
         model = get_pi_line_emt_template(vf=grid.var_factory, phN=False, phA=True, phB=True, phC=True, name=line.name).block
         set_emt_model(device=line, model=model, var_factory=grid.var_factory)
 
     for shunt in grid.shunts:
+        if _has_emt(shunt):
+            continue
         model = get_load_ZIP_emt_template(
             vf=grid.var_factory,
             phA=True,
@@ -220,6 +240,8 @@ def attach_emt_models(
         set_emt_model(device=shunt, model=model, var_factory=grid.var_factory)
 
     for idx, load in enumerate(grid.loads, start=1):
+        if _has_emt(load):
+            continue
         model = get_shunt_rlc_combo_emt_template(
             vf=grid.var_factory,
             include_r=abs(float(load.P)) > 1.0e-15,

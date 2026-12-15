@@ -24,7 +24,7 @@ src_path = project_base / "src"
 if str(src_path) not in sys.path:
     sys.path.insert(0, str(src_path))
 
-from TensyGridEngine.cpn_utils import build_problems, process_cpn_system, compute_jacobian_from_S
+from TensyGridEngine.cpn_utils import build_problems_RMS, process_cpn_system, compute_jacobian_from_S
 
 
 def residual(S: sparse.csc_matrix, Phi: sparse.csr_matrix, v: np.ndarray) -> np.ndarray:
@@ -192,7 +192,7 @@ def newton_direct(
 
 def main() -> None:
     grid_filename = sys.argv[1] if len(sys.argv) > 1 else "IEEE 9 Bus.gridcal"
-    problem_ml, pf_results, rms_options_ml = build_problems(grid_filename=grid_filename)
+    problem_ml, pf_results, rms_options_ml = build_problems_RMS(grid_filename=grid_filename)
     problem_ml.build_multilinear_matrices()
 
     cpn = process_cpn_system(problem_ml, jaume_flag=True)

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 
 import scipy
 from scipy import sparse
@@ -31,6 +32,52 @@ import numpy as np
 from VeraGridEngine.Utils.Symbolic.symbolic import Const
 
 project_base = Path(__file__).resolve().parents[2]
+
+# Number of decimal places used when publishing CPN coefficients/equations.
+# Symbolic substitution frequently leaves representations such as
+# ``0.9999999999999999``; rounding at the output boundary keeps exported
+# matrices and equations readable without changing the internal solve.
+CPN_DECIMALS = 6
+# Snap values within ~1.5 6th-decimal units of an integer to that integer.
+# This removes artifacts such as 0.999999000001 -> 1.0 and
+# 0.9999999999999 -> 1.0, while leaving genuine values like 0.999998 intact.
+CPN_INT_SNAP_TOL = 1.5 * 10.0 ** (-CPN_DECIMALS)
+
+
+def _clean_float(value: float, decimals: int = CPN_DECIMALS) -> float:
+    """Round to ``decimals`` and snap near-integers to exact integers.
+
+    Examples: ``0.9999999999999`` -> ``1.0``, ``0.999999000001`` -> ``1.0``,
+    ``-9.99999e-7`` -> ``0.0``, ``1.0000002`` -> ``1.0``.
+    """
+    v = float(value)
+    if not np.isfinite(v):
+        return v
+    rounded = round(v, decimals)
+    nearest = round(rounded)
+    if abs(rounded - nearest) <= CPN_INT_SNAP_TOL:
+        rounded = float(nearest)
+    if rounded == 0.0:
+        rounded = 0.0
+    return rounded
+
+
+def _round_sparse(matrix, decimals: int = CPN_DECIMALS):
+    """Return a sparse matrix copy with cleaned numeric values."""
+    result = matrix.copy()
+    result.data = np.array([_clean_float(v, decimals) for v in result.data], dtype=float)
+    result.eliminate_zeros()
+    return result
+
+
+def _format_coefficient(value: float, decimals: int = CPN_DECIMALS) -> str:
+    """Format a cleaned number with minimal decimals (no noise tails)."""
+    rounded = _clean_float(value, decimals)
+    if float(rounded).is_integer() and abs(rounded) < 1e12:
+        return str(int(round(rounded)))
+    text = f"{rounded:.{decimals}f}".rstrip("0").rstrip(".")
+    return text if text not in ("", "-0") else "0"
+
 
 
 def stable_rank(A, method='svd'):
@@ -143,7 +190,7 @@ def _ideal_vsource_dc_template(vfactory, name="IdealDCSource"):
     return templ
 
 
-def build_problems(grid_filename: str, grid=None):
+def build_problems_RMS(grid_filename: str, grid=None):
     """Load grid, initialize RMS models, run power flow, and build the multilinear problem."""
     if grid is None:
         grid_path = project_base / "Grids_and_profiles" / "grids" / grid_filename
@@ -253,6 +300,350 @@ def build_problems(grid_filename: str, grid=None):
     problem_ml = vge.RmsProblemMultilinear(grid=grid, options=rms_options_ml, pf_results=pf_results)
     return problem_ml, pf_results, rms_options_ml
 
+# ---------------------------------------------------------------------------
+# Model-loading helpers (ported from small_signal_analysis_main_fixed_Carlos.py)
+# ---------------------------------------------------------------------------
+
+PARAM_MAP = {
+    # Machine reactances & time constants
+    "H": "M",          # M = 2*H
+    "D": "D",
+    "ra": "Ra",
+    "rs": "Rs",
+    "xd": "Xd",
+    "xq": "Xq",
+    "xdp": "Xd_prime",
+    "xqp": "Xq_prime",
+    "xdpp": "Xd_2prime",
+    "xqpp": "Xq_2prime",
+    "xl": "Xl",
+    "Td0p": "Td0_prime",
+    "Tq0p": "Tq0_prime",
+    "Td0pp": "Td0_2prime",
+    "Tq0pp": "Tq0_2prime",
+    # Governor
+    "K": "K",
+    "Kp": "Kp",
+    "Ki": "Ki",
+    "p0": "p0",
+    "P0": "P0",
+    "omega_ref": "omega_ref",
+    "Pmax": "Pmax",
+    "Pmin": "Pmin",
+    "Uc": "Uc",
+    "Uo": "Uo",
+    "T_aux": "T_aux",
+    "T1_gov": "T1",
+    "T3_gov": "T3",
+    # Stabilizer
+    "Ks": "Ks",
+    "VPssMaxPu": "VPssMaxPu",
+    "VPssMinPu": "VPssMinPu",
+    "SNom": "SNom",
+    # Exciter
+    "Ka": "Ka",
+    "tA": "tA",
+    "AEz": "AEz",
+    "BEz": "BEz",
+    "EfeMaxPu": "EfeMaxPu",
+    "EfeMinPu": "EfeMinPu",
+    "TolLi": "TolLi",
+    "ToLLi": "ToLLi",
+    "VaMaxPu": "VaMaxPu",
+    "VaMinPu": "VaMinPu",
+    "VeMinPu": "VeMinPu",
+    "VfeMaxPu": "VfeMaxPu",
+    "AEx": "AEx",
+    "BEx": "BEx",
+    "Se_threshold": "Se_threshold",
+}
+
+POLAR_VOLTAGE_REFS = frozenset({
+    vge.VarPowerFlowReferenceType.Vm,
+    vge.VarPowerFlowReferenceType.Va,
+    vge.VarPowerFlowReferenceType.Vmf,
+    vge.VarPowerFlowReferenceType.Vaf,
+    vge.VarPowerFlowReferenceType.Vmt,
+    vge.VarPowerFlowReferenceType.Vat,
+})
+
+PHASOR_VOLTAGE_REFS = frozenset({
+    vge.VarPowerFlowReferenceType.Vr,
+    vge.VarPowerFlowReferenceType.Vi,
+    vge.VarPowerFlowReferenceType.Vrf,
+    vge.VarPowerFlowReferenceType.Vif,
+    vge.VarPowerFlowReferenceType.Vrt,
+    vge.VarPowerFlowReferenceType.Vit,
+    vge.VarPowerFlowReferenceType.V_complex,
+    vge.VarPowerFlowReferenceType.Vf_complex,
+    vge.VarPowerFlowReferenceType.Vt_complex,
+    vge.VarPowerFlowReferenceType.URf,
+    vge.VarPowerFlowReferenceType.UIf,
+    vge.VarPowerFlowReferenceType.URt,
+    vge.VarPowerFlowReferenceType.UIt,
+})
+
+
+def _extract_saved_device_parameters(device) -> dict[str, float]:
+    """Extract parameters from device's EMT model or direct device properties."""
+    params: dict[str, float] = {}
+    emt_model = getattr(device, "emt_model", None)
+    if emt_model is not None and not emt_model.empty():
+        def _walk_block(blk):
+            for var, expr in list(blk.event_dict.items()) + list(blk.parameters.items()):
+                val = getattr(expr, "value", expr)
+                if val is not None and isinstance(val, (int, float)):
+                    params[var.name] = float(val)
+            for child in blk.children:
+                _walk_block(child)
+
+        _walk_block(emt_model)
+
+    for attr in ("H", "D", "ra", "rs", "xd", "xq", "xdp", "xqp", "xdpp", "xqpp", "xl",
+                 "Td0p", "Tq0p", "Td0pp", "Tq0pp", "K", "Ks", "Ka"):
+        if hasattr(device, attr):
+            v = getattr(device, attr)
+            if v is not None and isinstance(v, (int, float)):
+                params[attr] = float(v)
+
+    return params
+
+
+def _apply_parameters_to_block(blk, param_values: dict[str, float]) -> None:
+    """Recursively set parameter values in a block tree's event_dict and parameters."""
+    from VeraGridEngine.Utils.Symbolic.symbolic import Const
+    for var in list(blk.event_dict.keys()):
+        if var.name in param_values:
+            blk.event_dict[var] = Const(param_values[var.name])
+    for var in list(blk.parameters.keys()):
+        if var.name in param_values:
+            blk.parameters[var] = Const(param_values[var.name])
+    for child in blk.children:
+        _apply_parameters_to_block(child, param_values)
+
+
+def _collect_external_refs(block) -> set:
+    """Collect all external mapping references declared in a block tree."""
+    refs = set()
+    for b in block.get_all_blocks():
+        refs.update(b.external_mapping.keys())
+    return refs
+
+
+def _is_phasor_model(block) -> bool:
+    """Return True if a saved block is a usable phasor RMS model.
+
+    Editor-saved grids may contain polar models (``Vm``/``Va``) or stubs with
+    only power-flow mappings. Those cannot be assembled by the phasor RMS
+    problem, so they must be rebuilt even when the block is not "empty".
+    """
+    if block is None or block.empty():
+        return False
+
+    refs = _collect_external_refs(block)
+    if any(ref in POLAR_VOLTAGE_REFS for ref in refs):
+        return False
+
+    return any(ref in PHASOR_VOLTAGE_REFS for ref in refs)
+
+
+def set_models(grid) -> None:
+    """Attach phasor RMS models to devices, preserving parameters from the grid/EMT models."""
+    from VeraGridEngine.Utils.Symbolic.block import Block
+
+    ensure_unique_device_names(grid)
+
+    f_base = float(getattr(grid, "fBase", 60.0) or 60.0)
+
+    for bus in grid.buses:
+        if not _is_phasor_model(bus.rms_model):
+            vge.initialize_bus_phasor_rms(bus, vf=grid.var_factory)
+
+    for igen, gen in enumerate(grid.generators):
+        if not gen.active or _is_phasor_model(gen.rms_model):
+            continue
+        if gen.bus.is_dc:
+            from VeraGridEngine.Templates.Rms.dc_voltage_source import DCVoltageSource
+            model = DCVoltageSource(grid.var_factory, Vdc=gen.bus.rms_model.out_vars[0], name=gen.name).block
+            model = vge.to_implicit(model, grid.var_factory)
+            set_rms_model(device=gen, model=model, var_factory=grid.var_factory)
+            continue
+        model = vge.get_complete_generator_template_phasor(grid.var_factory, name=f"Gen{igen}").block
+
+        _apply_parameters_to_block(model, {
+            "fn": f_base,
+            "ws": 2.0 * np.pi * f_base,
+        })
+
+        saved_params = _extract_saved_device_parameters(gen)
+        if saved_params:
+            mapped_params = {}
+            for k, v in saved_params.items():
+                if k == "H":
+                    mapped_params["M"] = 2.0 * v
+                elif k in PARAM_MAP:
+                    mapped_params[PARAM_MAP[k]] = v
+                else:
+                    mapped_params[k] = v
+            _apply_parameters_to_block(model, mapped_params)
+
+        model = vge.to_implicit(model, grid.var_factory)
+        set_rms_model(device=gen, model=model, var_factory=grid.var_factory)
+
+    for line in grid.lines:
+        if not line.active or _is_phasor_model(line.rms_model):
+            continue
+        model = vge.get_line_phasor_rms_template(grid.var_factory, name=line.name).block
+        denom = float(line.R ** 2 + line.X ** 2)
+        if denom > 1e-15:
+            g_val = float(line.R / denom)
+            b_val = float(-line.X / denom)
+            bsh_val = float(line.B)
+            _apply_parameters_to_block(model, {"g": g_val, "b": b_val, "bsh": bsh_val})
+        model = vge.to_implicit(model, grid.var_factory)
+        set_rms_model(device=line, model=model, var_factory=grid.var_factory)
+
+    for load in grid.loads:
+        if not load.active or _is_phasor_model(load.rms_model):
+            continue
+        model = vge.get_load_phasor_current_rms_template(grid.var_factory, name=load.name).block
+        set_rms_model(device=load, model=model, var_factory=grid.var_factory)
+
+    for trafo in grid.transformers2w:
+        if not trafo.active or _is_phasor_model(trafo.rms_model):
+            continue
+        trafo.rms_model = Block()
+        model = vge.initialize_trafo_rms(trafo, grid.var_factory, use_phasor_template=True).block
+        model = vge.to_implicit(model, grid.var_factory)
+        set_rms_model(device=trafo, model=model, var_factory=grid.var_factory)
+
+    for shunt in grid.shunts:
+        if not shunt.active or _is_phasor_model(shunt.rms_model):
+            continue
+        model = vge.get_shunt_template(grid.var_factory, name=shunt.name, phasor=True).block
+        model = vge.to_implicit(model, grid.var_factory)
+        set_rms_model(device=shunt, model=model, var_factory=grid.var_factory)
+
+    for eg in grid.external_grids:
+        if not eg.active or _is_phasor_model(eg.rms_model):
+            continue
+        if eg.bus.is_dc:
+            eg_mdl = _ideal_vsource_dc_template(grid.var_factory, name=eg.name).block
+            grid.var_factory.add_connections([eg_mdl.in_vars[0]], [eg.bus.rms_model.out_vars[0]])
+        else:
+            eg_mdl = _ideal_vsource_phasor_template(grid.var_factory, name=eg.name).block
+            grid.var_factory.add_connections([eg_mdl.in_vars[0]], [eg.bus.rms_model.out_vars[0]])
+            grid.var_factory.add_connections([eg_mdl.in_vars[1]], [eg.bus.rms_model.out_vars[1]])
+        eg_mdl = vge.to_implicit(eg_mdl, grid.var_factory)
+        set_rms_model(device=eg, model=eg_mdl, var_factory=grid.var_factory)
+
+
+def _load_grid_with_model_recovery(grid_filename: str):
+    """Load a grid, rebuilding stale serialized symbolic data when needed."""
+    from VeraGridEngine.basic_structures import Logger
+    from VeraGridEngine.IO.veragrid.pack_unpack import parse_veragrid_data
+    from VeraGridEngine.IO.veragrid.zip_interface import get_frames_from_zip
+
+    grid_path = project_base / "Grids_and_profiles" / "grids" / grid_filename
+    try:
+        return vge.open_file(str(grid_path))
+    except KeyError as ex:
+        logger = Logger()
+        data_dictionary, _, has_multiverse_data = get_frames_from_zip(file_name_zip=str(grid_path), logger=logger)
+        if data_dictionary is None or has_multiverse_data or data_dictionary.get("symbolic_data") is None:
+            raise
+        print(f"Ignoring stale serialized symbolic data ({ex}); rebuilding RMS models from grid devices")
+        data_dictionary["symbolic_data"] = {}
+        return parse_veragrid_data(data=data_dictionary, logger=logger)
+
+
+def _multilinearize_emt_models(grid) -> None:
+    """Reformulate the EMT device models into the multi-affine form required by S/Phi.
+
+    The stock EMT templates are valid DAE models but contain nonlinear functions
+    such as ``heaviside``/``hard_sat`` (exciter and governor limits), ``exp``,
+    ``abs`` and ``sqrt``. ``EmtProblemMultilinear`` can only extract ``S``/``Phi``
+    after those functions have been lifted into auxiliary variables. The lift is
+    exact and keeps every existing variable UID, so the model interfaces and
+    initialization equations remain unchanged.
+    """
+    from VeraGridEngine.Utils.Symbolic.symbolic_ml import multilinearize_block
+
+    collections = (
+        grid.buses,
+        grid.generators,
+        grid.lines,
+        grid.loads,
+        grid.transformers2w,
+        grid.shunts,
+    )
+    for collection in collections:
+        for device in collection:
+            model = getattr(device, "emt_model", None)
+            if model is None or model.empty():
+                continue
+            device.emt_model = multilinearize_block(model, grid.var_factory)
+
+
+def build_problems_EMT(grid_filename: str, grid=None):
+    """Load grid, attach EMT models, run power flow, and build the EMT multilinear problem.
+
+    Uses EMT model-loading/initialization flow (attach_emt_models, EMT power flow,
+    EmtProblemMultilinear) so exported equations differ from the RMS phasor pipeline.
+    """
+    from VeraGridEngine.Simulations.EMT.problems.emt_problem_multilinear import EmtProblemMultilinear
+    from VeraGridEngine.Simulations.PowerFlow3ph.power_flow_driver_3ph import PowerFlowDriver3Ph
+    from VeraGridEngine.Simulations.PowerFlow.power_flow_driver import PowerFlowDriver
+    from TensyGridEngine.emt.emt_ieee9 import attach_emt_models, build_emt_options, build_power_flow_options
+
+    if grid is None:
+        grid = _load_grid_with_model_recovery(grid_filename)
+
+    ensure_unique_device_names(grid)
+
+    has_all_emt_models = all(
+        getattr(dev, "emt_model", None) is not None and not dev.emt_model.empty()
+        for collection in (grid.buses, grid.generators, grid.lines, grid.loads, grid.transformers2w, grid.shunts)
+        for dev in collection
+    )
+    if not has_all_emt_models:
+        attach_emt_models(grid, skip_existing=True)
+
+    # ``EmtProblemMultilinear`` extracts polynomial S/Phi matrices, so the
+    # device equations must be multi-affine before the problem is constructed.
+    _multilinearize_emt_models(grid)
+
+    # 3ph PF requires finite, nonzero sequence impedances for grounded generators.
+    for gen in grid.generators:
+        r1 = float(getattr(gen, "R1", 0.0) or getattr(gen, "r1", 0.0) or 0.0)
+        x1 = float(getattr(gen, "X1", 0.0) or getattr(gen, "x1", 0.0) or 0.0)
+        z1_fallback_r, z1_fallback_x = (r1, x1) if abs(r1 + 1j * x1) > 1e-12 else (1e-4, 1e-4)
+        for r_attr, x_attr in (("R0", "X0"), ("R2", "X2")):
+            r = float(getattr(gen, r_attr, 0.0) or 0.0)
+            x = float(getattr(gen, x_attr, 0.0) or 0.0)
+            if abs(r + 1j * x) <= 1e-12:
+                setattr(gen, r_attr, z1_fallback_r)
+                setattr(gen, x_attr, z1_fallback_x)
+
+    pf_options = build_power_flow_options()
+    balanced_pf_driver = PowerFlowDriver(grid=grid, options=pf_options)
+    balanced_pf_driver.run()
+    pf3_driver = PowerFlowDriver3Ph(grid=grid, options=pf_options)
+    pf3_driver.run()
+    if not bool(balanced_pf_driver.results.converged):
+        raise RuntimeError("Balanced power flow did not converge")
+    if not bool(pf3_driver.results.converged):
+        raise RuntimeError("Three-phase power flow did not converge")
+
+    emt_options = build_emt_options()
+    problem_ml = EmtProblemMultilinear(
+        grid=grid,
+        options=emt_options,
+        pf_results_3ph=pf3_driver.results,
+        pf_results=balanced_pf_driver.results,
+    )
+    return problem_ml, balanced_pf_driver.results, emt_options
+
 
 @dataclass
 class CpnSystem:
@@ -269,6 +660,8 @@ class CpnSystem:
             constant value they were pinned to (e.g. {'Idc': 0.0, 'Vpv': 1.0}).
         raw_eqs_list: Equation strings before simplification (after parameter
             substitution and dx/dt=0), for reporting/documentation.
+        var_source: Per-variable origin tag. For state+algebraic vars: ``base_state`` or
+            ``algebraic``. For derivative vars (when kept), the name of the base state they derive from.
     """
     S: sparse.csc_matrix
     Phi: sparse.csr_matrix
@@ -278,6 +671,37 @@ class CpnSystem:
     x0: np.ndarray
     pinned_vars: dict[str, float] = field(default_factory=dict)
     raw_eqs_list: list[str] = field(default_factory=list)
+    var_source: list[str] = field(default_factory=list)
+
+
+def _sanitize_var_name(name: str) -> str:
+    """Remove leading/trailing underscores and collapse repeated underscores."""
+    cleaned = re.sub(r"_+", "_", str(name)).strip("_")
+    return cleaned or "var"
+
+
+def _build_diff_var_name(dv, uid_to_name: dict[int, str], vars_list: list[str]) -> str:
+    """Build a consistent sanitized derivative name ``dt_{var}`` from its base variable."""
+    base = getattr(dv, "base_var", None)
+    diff_order = int(getattr(dv, "diff_order", 1) or 1)
+    prefix = "dt" if diff_order == 1 else f"dt{diff_order}"
+
+    if base is not None:
+        base_export_name = uid_to_name.get(base.uid, _sanitize_var_name(str(base)))
+        name = _sanitize_var_name(f"{prefix}_{base_export_name}")
+    else:
+        raw_name = str(dv)
+        own_uid_suffix = f"_{dv.uid}" if hasattr(dv, "uid") else ""
+        if own_uid_suffix and raw_name.endswith(own_uid_suffix):
+            raw_name = raw_name[:-len(own_uid_suffix)]
+        dv_clean = _sanitize_var_name(raw_name)
+        dv_clean = re.sub(r"^(?:dt_1_|dt_|d_)", "", dv_clean)
+        name = _sanitize_var_name(f"{prefix}_{dv_clean}")
+
+    if name in vars_list:
+        uid_suffix = dv.uid if hasattr(dv, "uid") else len(vars_list)
+        name = _sanitize_var_name(f"{name}_{uid_suffix}")
+    return name
 
 
 def add_state_derivative_terms(problem_ml) -> tuple[sparse.csc_matrix, sparse.csr_matrix, list]:
@@ -294,8 +718,11 @@ def add_state_derivative_terms(problem_ml) -> tuple[sparse.csc_matrix, sparse.cs
         Phi: Equations x monomials
         raw_eqs: Symbolic state equations (f - dx/dt) followed by algebraic equations
     """
-    n_sa = len(problem_ml.state_and_algebraic_vars)
-    state_vars = list(problem_ml._state_vars)
+    variables = problem_ml.state_and_algebraic_vars
+    if callable(variables):
+        variables = variables()
+    n_sa = len(variables)
+    state_vars = problem_ml.get_state_vars() if callable(getattr(problem_ml, "get_state_vars", None)) else list(getattr(problem_ml, "_state_vars", []))
     diff_vars = list(problem_ml._diff_vars)
     diff_by_base = {dv.base_var.uid: (k, dv) for k, dv in enumerate(diff_vars) if dv.base_var is not None}
 
@@ -310,7 +737,10 @@ def add_state_derivative_terms(problem_ml) -> tuple[sparse.csc_matrix, sparse.cs
             single_deriv_col.setdefault(int(S.indices[start]) - n_sa, col)
 
     new_cols: list[int] = []
-    state_eqs = list(problem_ml.get_state_eqs)
+    state_eqs_raw = problem_ml.get_state_eqs
+    if callable(state_eqs_raw):
+        state_eqs_raw = state_eqs_raw()
+    state_eqs = list(state_eqs_raw)
     for i, var in enumerate(state_vars):
         entry = diff_by_base.get(var.uid)
         if entry is None:
@@ -332,7 +762,10 @@ def add_state_derivative_terms(problem_ml) -> tuple[sparse.csc_matrix, sparse.cs
 
     Phi = Phi.tocsr()
     Phi.eliminate_zeros()
-    return S, Phi, state_eqs + list(problem_ml.get_algebraic_eqs)
+    alg_eqs = problem_ml.get_algebraic_eqs
+    if callable(alg_eqs):
+        alg_eqs = alg_eqs()
+    return S, Phi, state_eqs + list(alg_eqs)
 
 
 def build_var_names(problem_ml) -> tuple[list[str], dict[int, str]]:
@@ -343,11 +776,13 @@ def build_var_names(problem_ml) -> tuple[list[str], dict[int, str]]:
         uid_to_name: Mapping from variable uid to unique name
     """
     variables = problem_ml.state_and_algebraic_vars
+    if callable(variables):
+        variables = variables()
     vars_list: list[str] = []
     uid_to_name: dict[int, str] = {}
     name_seen: dict[str, int] = {}
     for var in variables:
-        name = str(var)
+        name = _sanitize_var_name(str(var))
         n = name_seen.get(name, 0)
         name_seen[name] = n + 1
         if n == 0:
@@ -355,7 +790,7 @@ def build_var_names(problem_ml) -> tuple[list[str], dict[int, str]]:
             uid_to_name[var.uid] = name
         else:
             uid_suffix = var.uid if hasattr(var, 'uid') else n
-            suffixed = f"{name}_{uid_suffix}"
+            suffixed = _sanitize_var_name(f"{name}_{uid_suffix}")
             vars_list.append(suffixed)
             uid_to_name[var.uid] = suffixed
     return vars_list, uid_to_name
@@ -432,35 +867,38 @@ def regenerate_eqs_list(S, Phi, vars_list):
         mon_cols = phi_row.nonzero()[1]
 
         for j in mon_cols:
-            phi_coeff = float(Phi[i, j])
+            phi_coeff = _clean_float(Phi[i, j])
             col_j = S_csc.getcol(j)
             var_rows = col_j.nonzero()[0]
 
             if len(var_rows) == 0:
-                terms.append(f"({phi_coeff})")
+                terms.append(f"({_format_coefficient(phi_coeff)})")
                 continue
 
             factors = []
             for vr in var_rows:
                 vname = vars_list[int(vr)]
-                exp = col_j[vr, 0]
-                if exp == 1.0:
+                s_ij = _clean_float(col_j[vr, 0])
+                if s_ij == 1.0:
                     factors.append(f"({vname})")
+                elif s_ij == -1.0:
+                    factors.append(f"(-{vname})")
                 else:
-                    factors.append(f"({vname}**{exp})")
+                    alpha = _clean_float(1.0 - abs(s_ij))
+                    factors.append(
+                        f"({_format_coefficient(s_ij)}*{vname} + "
+                        f"{_format_coefficient(alpha)})"
+                    )
 
             mono_str = " * ".join(factors)
-            if len(factors) == 1:
-                terms.append(f"({phi_coeff}) * {mono_str}")
-            else:
-                terms.append(f"({phi_coeff}) * {mono_str}")
+            terms.append(f"({_format_coefficient(phi_coeff)}) * {mono_str}")
 
         eqs.append(" + ".join(terms) if terms else "0")
 
     return eqs
 
 
-def cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx):
+def cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx, var_source=None):
     """Remove orphaned monomial columns and variable rows iteratively.
 
     - Monomial columns with all-zero Phi rows (not in any equation)
@@ -494,15 +932,17 @@ def cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx):
             S = S[keep, :]
             vars_list = [vars_list[i] for i in keep]
             orig_keep_idx = orig_keep_idx[keep]
+            if var_source is not None:
+                var_source = [var_source[i] for i in keep]
             changed = True
 
         if not changed:
             break
 
-    return S, Phi, vars_list, eqs_list, orig_keep_idx
+    return S, Phi, vars_list, eqs_list, orig_keep_idx, var_source
 
 
-def simplify_system(S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=None):
+def simplify_system(S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=None, var_source=None):
     """Remove trivially satisfied or redundant equations iteratively.
 
     Detects and removes:
@@ -608,11 +1048,13 @@ def simplify_system(S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=None):
             S = S[var_keep, :]
             vars_list = [vars_list[i] for i in var_keep]
             orig_keep_idx = orig_keep_idx[var_keep]
+            if var_source is not None:
+                var_source = [var_source[i] for i in var_keep]
 
-    return cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx)
+    return cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx, var_source)
 
 
-def substitute_pinned_constants(S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=None):
+def substitute_pinned_constants(S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=None, var_source=None):
     """Substitute variables pinned to constant values and remove their equations.
 
     Detects equations of the form ``var - constant`` (with or without parentheses,
@@ -657,7 +1099,7 @@ def substitute_pinned_constants(S, Phi, vars_list, eqs_list, orig_keep_idx, pinn
                 break
 
     if not pins and not eq_only_drop:
-        return S, Phi, vars_list, eqs_list, orig_keep_idx
+        return S, Phi, vars_list, eqs_list, orig_keep_idx, var_source
 
     S_csc = S.tocsc()
     eq_rows_to_drop: set[int] = set()
@@ -684,8 +1126,98 @@ def substitute_pinned_constants(S, Phi, vars_list, eqs_list, orig_keep_idx, pinn
     S = S[var_keep, :]
     vars_list = [vars_list[i] for i in var_keep]
     orig_keep_idx = orig_keep_idx[var_keep]
+    if var_source is not None:
+        var_source = [var_source[i] for i in var_keep]
 
-    return cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx)
+    return cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx, var_source)
+
+
+def expand_affine_monomials(S, Phi):
+    """Expand affine-factor monomials into fully developed binary monomials.
+
+    Each affine column encodes:
+        m_j(v) = prod_i (s_ij * v_i + (1 - |s_ij|))
+    This is expanded into a sum of plain monomials:
+        m_j(v) = sum_k c_k * prod_{i in I_k} v_i
+    so the resulting S contains only 0/1 entries (variable present or not)
+    and Phi absorbs the numeric coefficients. No affine factorization remains.
+
+    Returns:
+        S_new, Phi_new with binary S entries (0/1).
+    """
+    S_csc = S.tocsc()
+    S_csc.sum_duplicates()
+    Phi_csc = Phi.tocsc()
+    Phi_csc.sum_duplicates()
+    n_vars, n_mon = S_csc.shape
+    n_eqs = Phi_csc.shape[0]
+
+    new_s_rows: list[int] = []
+    new_s_cols: list[int] = []
+    new_phi_rows: list[int] = []
+    new_phi_cols: list[int] = []
+    new_phi_vals: list[float] = []
+    monom_to_col: dict[tuple[int, ...], int] = {}
+    n_new = 0
+
+    for j in range(n_mon):
+        start, end = S_csc.indptr[j], S_csc.indptr[j + 1]
+        factors = [(int(S_csc.indices[p]), float(S_csc.data[p])) for p in range(start, end)]
+
+        # Expand product of affine factors into polynomial over binary monomials.
+        poly: dict[frozenset[int], float] = {frozenset(): 1.0}
+        for i, s_ij in factors:
+            a = 1.0 - abs(s_ij)
+            new_poly: dict[frozenset[int], float] = {}
+            for vset, coeff in poly.items():
+                if a != 0.0:
+                    c0 = coeff * a
+                    if c0 != 0.0:
+                        new_poly[vset] = new_poly.get(vset, 0.0) + c0
+                if s_ij != 0.0:
+                    c1 = coeff * s_ij
+                    if c1 != 0.0:
+                        v2 = vset | {i}
+                        new_poly[v2] = new_poly.get(v2, 0.0) + c1
+            poly = {k: v for k, v in new_poly.items() if abs(v) > 1e-18}
+            if not poly:
+                break
+        if not poly:
+            continue
+
+        pstart, pend = Phi_csc.indptr[j], Phi_csc.indptr[j + 1]
+        if pstart == pend:
+            continue
+
+        for vset, mcoeff in poly.items():
+            if abs(mcoeff) <= 1e-18:
+                continue
+            key = tuple(sorted(vset))
+            col = monom_to_col.get(key)
+            if col is None:
+                col = n_new
+                monom_to_col[key] = col
+                n_new += 1
+                for vi in key:
+                    new_s_rows.append(vi)
+                    new_s_cols.append(col)
+            for p in range(pstart, pend):
+                val = float(Phi_csc.data[p]) * mcoeff
+                if val != 0.0:
+                    new_phi_rows.append(int(Phi_csc.indices[p]))
+                    new_phi_cols.append(col)
+                    new_phi_vals.append(val)
+
+    S_new = sparse.csc_matrix(
+        (np.ones(len(new_s_rows), dtype=float), (new_s_rows, new_s_cols)),
+        shape=(n_vars, n_new),
+    )
+    Phi_new = sparse.coo_matrix(
+        (new_phi_vals, (new_phi_rows, new_phi_cols)),
+        shape=(n_eqs, n_new),
+    ).tocsr()
+    Phi_new.eliminate_zeros()
+    return S_new, Phi_new
 
 
 def merge_duplicate_monomials(S, Phi):
@@ -747,7 +1279,7 @@ def merge_duplicate_monomials(S, Phi):
     return S_new, Phi_new
 
 
-def pin_vars_from_scaled_equations(S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=None):
+def pin_vars_from_scaled_equations(S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=None, var_source=None):
     """Pin to zero variables whose equation collapses to ``c * var = 0``.
 
     ``simplify_system`` detects ``var = 0`` only from explicit string patterns.
@@ -807,11 +1339,13 @@ def pin_vars_from_scaled_equations(S, Phi, vars_list, eqs_list, orig_keep_idx, p
         S = S[var_keep, :]
         vars_list = [vars_list[i] for i in var_keep]
         orig_keep_idx = orig_keep_idx[var_keep]
+        if var_source is not None:
+            var_source = [var_source[i] for i in var_keep]
 
-    return cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx)
+    return cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx, var_source)
 
 
-def handle_free_variables(S, Phi, vars_list, eqs_list, orig_keep_idx, x0, pinned=None):
+def handle_free_variables(S, Phi, vars_list, eqs_list, orig_keep_idx, x0, pinned=None, var_source=None):
     """Handle variables that don't appear in any monomial (free variables).
 
     A variable is "free" if its row in S is all zeros — it doesn't participate
@@ -865,11 +1399,13 @@ def handle_free_variables(S, Phi, vars_list, eqs_list, orig_keep_idx, x0, pinned
         S = S[keep, :]
         vars_list = [vars_list[i] for i in keep]
         orig_keep_idx = orig_keep_idx[keep]
+        if var_source is not None:
+            var_source = [var_source[i] for i in keep]
 
-    return S, Phi, vars_list, eqs_list, orig_keep_idx
+    return cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx, var_source)
 
 
-def pin_vars_without_trivial_monomials(S, Phi, vars_list, eqs_list, orig_keep_idx, x0, pinned=None):
+def pin_vars_without_trivial_monomials(S, Phi, vars_list, eqs_list, orig_keep_idx, x0, pinned=None, var_source=None):
     """Substitute variables that lost their trivial monomial with their x0 value.
 
     After simplification, some variables may not have a trivial monomial (a
@@ -888,7 +1424,7 @@ def pin_vars_without_trivial_monomials(S, Phi, vars_list, eqs_list, orig_keep_id
     """
     n_vars, n_mon = S.shape
     if n_vars <= n_mon:
-        return S, Phi, vars_list, eqs_list, orig_keep_idx
+        return S, Phi, vars_list, eqs_list, orig_keep_idx, var_source
 
     S_csc = S.tocsc()
 
@@ -901,7 +1437,7 @@ def pin_vars_without_trivial_monomials(S, Phi, vars_list, eqs_list, orig_keep_id
 
     orphaned = np.where(~has_trivial)[0]
     if len(orphaned) == 0:
-        return S, Phi, vars_list, eqs_list, orig_keep_idx
+        return S, Phi, vars_list, eqs_list, orig_keep_idx, var_source
 
     S_csc = S.tocsc()
     for vi in orphaned:
@@ -919,11 +1455,13 @@ def pin_vars_without_trivial_monomials(S, Phi, vars_list, eqs_list, orig_keep_id
     S = S[var_keep, :]
     vars_list = [vars_list[i] for i in var_keep]
     orig_keep_idx = orig_keep_idx[var_keep]
+    if var_source is not None:
+        var_source = [var_source[i] for i in var_keep]
 
-    return cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx)
+    return cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx, var_source)
 
 
-def reduce_rank_qr(S, Phi, vars_list, eqs_list, orig_keep_idx, x0_full):
+def reduce_rank_qr(S, Phi, vars_list, eqs_list, orig_keep_idx, x0_full, var_source=None):
     """Remove linearly dependent equations using QR column pivoting.
 
     Uses QR decomposition with column pivoting on J^T to identify the
@@ -939,7 +1477,7 @@ def reduce_rank_qr(S, Phi, vars_list, eqs_list, orig_keep_idx, x0_full):
     """
     n_eqs = Phi.shape[0]
     if n_eqs == 0:
-        return S, Phi, vars_list, eqs_list, orig_keep_idx
+        return S, Phi, vars_list, eqs_list, orig_keep_idx, var_source
 
     x0 = x0_full[orig_keep_idx]
     F = compute_jacobian_from_S(S, x0)
@@ -951,16 +1489,16 @@ def reduce_rank_qr(S, Phi, vars_list, eqs_list, orig_keep_idx, x0_full):
     rank = int(np.sum(rdiag > tol_rank))
 
     if rank >= n_eqs:
-        return S, Phi, vars_list, eqs_list, orig_keep_idx
+        return S, Phi, vars_list, eqs_list, orig_keep_idx, var_source
 
     keep_eq_rows = np.sort(P[:rank])
     Phi = Phi[keep_eq_rows, :]
     eqs_list = [eqs_list[i] for i in keep_eq_rows]
 
-    return S, Phi, vars_list, eqs_list, orig_keep_idx
+    return S, Phi, vars_list, eqs_list, orig_keep_idx, var_source
 
 
-def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True) -> CpnSystem:
+def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True, expand_monomials=False) -> CpnSystem:
     """Build and simplify the CPN1 system from a multilinear RMS problem.
 
     Pipeline:
@@ -976,17 +1514,54 @@ def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True) -> Cp
         jaume_flag: Enable equation dedup, simplification, and rank reduction
         zero_derivatives: Substitute dx/dt=0 for steady-state computation (state rows f(x) = 0);
             when False, state rows are exported as f(x) - dx/dt = 0
+        expand_monomials: If True, expand affine-factor monomials into fully
+            developed binary monomials (S entries in {0,1}, equations of the
+            form c + a*x*y + ... with no affine factorization).
 
     Returns:
         CpnSystem with processed S, Phi, variable/equation lists
     """
+    def _param_subs_map():
+        subs = {}
+        var_param_values = None
+        if hasattr(problem_ml, '_variable_parameters_values'):
+            var_param_values = problem_ml._variable_parameters_values
+        elif hasattr(problem_ml, '_event_params_values'):
+            var_param_values = problem_ml._event_params_values
+        if hasattr(problem_ml, '_variable_parameters') and var_param_values is not None:
+            for p, val in zip(problem_ml._variable_parameters, var_param_values):
+                subs[p] = Const(float(val))
+
+        const_param_values = None
+        if hasattr(problem_ml, '_constant_params_values'):
+            const_param_values = problem_ml._constant_params_values
+        elif hasattr(problem_ml, '_constant_params'):
+            const_param_values = problem_ml._constant_params
+        if hasattr(problem_ml, '_constant_parameters') and const_param_values is not None:
+            for p, val in zip(problem_ml._constant_parameters, const_param_values):
+                subs[p] = Const(float(val))
+        return subs
+
     variables = problem_ml.state_and_algebraic_vars
+    if callable(variables):
+        variables = variables()
     n_sa = len(variables)
     x0 = problem_ml.get_x0()
+    x0_ext = np.asarray(x0, dtype=float).copy()
 
     vars_list, uid_to_name = build_var_names(problem_ml)
     orig_keep_idx = np.arange(n_sa)
     pinned_vars: dict[str, float] = {}
+
+    # Build per-variable source tags (base_state / algebraic / <base_state_name> for derivatives)
+    state_vars = problem_ml.get_state_vars() if callable(getattr(problem_ml, "get_state_vars", None)) else list(getattr(problem_ml, "_state_vars", []))
+    state_uids = {v.uid for v in state_vars}
+    var_source = ["base_state" if v.uid in state_uids else "algebraic" for v in variables]
+    diff_base_name_by_uid = {}
+    for dv in getattr(problem_ml, "_diff_vars", []):
+        base = getattr(dv, "base_var", None)
+        if base is not None:
+            diff_base_name_by_uid[dv.uid] = uid_to_name.get(base.uid, _sanitize_var_name(str(base)))
 
     # State rows become f(x) - dx/dt; problem_ml.S/Phi only hold f(x).
     S_full, Phi_full, full_eqs = add_state_derivative_terms(problem_ml)
@@ -1004,12 +1579,7 @@ def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True) -> Cp
         print(f"  deriv-filter: S={S.shape} Phi={Phi.shape} keep={len(keep_cols)}/{S_full.shape[1]}  n_sa={n_sa} n_eqs={Phi_full.shape[0]} n_diff={S_full.shape[0] - n_sa}")
 
         subs_map = {dvar: Const(0.0) for dvar in problem_ml._diff_vars}
-        if hasattr(problem_ml, '_variable_parameters') and hasattr(problem_ml, '_variable_parameters_values'):
-            for p, val in zip(problem_ml._variable_parameters, problem_ml._variable_parameters_values):
-                subs_map[p] = Const(float(val))
-        if hasattr(problem_ml, '_constant_parameters') and hasattr(problem_ml, '_constant_params'):
-            for p, val in zip(problem_ml._constant_parameters, problem_ml._constant_params):
-                subs_map[p] = Const(float(val))
+        subs_map.update(_param_subs_map())
         all_raw_eqs = [eq.subs(subs_map).simplify() for eq in full_eqs]
     else:
         S = S_full
@@ -1018,19 +1588,13 @@ def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True) -> Cp
         diff_vars = list(problem_ml._diff_vars) if hasattr(problem_ml, '_diff_vars') else []
         for dv in diff_vars:
             # One name per S row: suffix duplicates as build_var_names does.
-            name = str(dv)
-            if name in vars_list:
-                name = f"{name}_{dv.uid}"
+            name = _build_diff_var_name(dv, uid_to_name, vars_list)
             vars_list.append(name)
             uid_to_name[dv.uid] = name
-            orig_keep_idx = np.append(orig_keep_idx, -1)
-        subs_map = {}
-        if hasattr(problem_ml, '_variable_parameters') and hasattr(problem_ml, '_variable_parameters_values'):
-            for p, val in zip(problem_ml._variable_parameters, problem_ml._variable_parameters_values):
-                subs_map[p] = Const(float(val))
-        if hasattr(problem_ml, '_constant_parameters') and hasattr(problem_ml, '_constant_params'):
-            for p, val in zip(problem_ml._constant_parameters, problem_ml._constant_params):
-                subs_map[p] = Const(float(val))
+            orig_keep_idx = np.append(orig_keep_idx, len(x0_ext))
+            x0_ext = np.append(x0_ext, 0.0)
+            var_source.append(diff_base_name_by_uid.get(dv.uid, "derivative"))
+        subs_map = _param_subs_map()
         all_raw_eqs = [eq.subs(subs_map).simplify() for eq in full_eqs]
 
     eqs_list, keep_eq_mask = build_eqs_list(all_raw_eqs, uid_to_name, deduplicate=jaume_flag)
@@ -1047,6 +1611,7 @@ def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True) -> Cp
         S = S[keep_eq_idx, :]
         vars_list = [vars_list[i] for i in keep_eq_idx]
         orig_keep_idx = orig_keep_idx[keep_eq_idx]
+        var_source = [var_source[i] for i in keep_eq_idx]
 
         post_const_mask = (np.asarray(S.getnnz(axis=0)).flatten() == 0) & (np.asarray(Phi.getnnz(axis=0)).flatten() > 0)
         phantom = post_const_mask & ~pre_const_mask
@@ -1064,18 +1629,18 @@ def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True) -> Cp
 
             S, Phi = merge_duplicate_monomials(S, Phi)
 
-            S, Phi, vars_list, eqs_list, orig_keep_idx = simplify_system(
-                S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=pinned_vars
+            S, Phi, vars_list, eqs_list, orig_keep_idx, var_source = simplify_system(
+                S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=pinned_vars, var_source=var_source
             )
 
-            S, Phi, vars_list, eqs_list, orig_keep_idx = substitute_pinned_constants(
-                S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=pinned_vars
+            S, Phi, vars_list, eqs_list, orig_keep_idx, var_source = substitute_pinned_constants(
+                S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=pinned_vars, var_source=var_source
             )
 
             # Pin variables whose equation reduces to c*var = 0 only AFTER
             # duplicate monomial columns (e.g. cancelling constants) are merged.
-            S, Phi, vars_list, eqs_list, orig_keep_idx = pin_vars_from_scaled_equations(
-                S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=pinned_vars
+            S, Phi, vars_list, eqs_list, orig_keep_idx, var_source = pin_vars_from_scaled_equations(
+                S, Phi, vars_list, eqs_list, orig_keep_idx, pinned=pinned_vars, var_source=var_source
             )
 
             n_eqs_after = Phi.shape[0]
@@ -1092,34 +1657,53 @@ def process_cpn_system(problem_ml, jaume_flag=True, zero_derivatives=True) -> Cp
             if not changed:
                 break
 
-        S, Phi, vars_list, eqs_list, orig_keep_idx = handle_free_variables(
-            S, Phi, vars_list, eqs_list, orig_keep_idx, x0, pinned=pinned_vars
+        S, Phi, vars_list, eqs_list, orig_keep_idx, var_source = handle_free_variables(
+            S, Phi, vars_list, eqs_list, orig_keep_idx, x0_ext, pinned=pinned_vars, var_source=var_source
         )
         print(f"  free-vars: S={S.shape} Phi={Phi.shape}")
 
-        S, Phi, vars_list, eqs_list, orig_keep_idx = reduce_rank_qr(
-            S, Phi, vars_list, eqs_list, orig_keep_idx, x0
+        S, Phi, vars_list, eqs_list, orig_keep_idx, var_source = reduce_rank_qr(
+            S, Phi, vars_list, eqs_list, orig_keep_idx, x0_ext, var_source=var_source
         )
         print(f"  rank-reduce: S={S.shape} Phi={Phi.shape}")
 
-        S, Phi, vars_list, eqs_list, orig_keep_idx = pin_vars_without_trivial_monomials(
-            S, Phi, vars_list, eqs_list, orig_keep_idx, x0, pinned=pinned_vars
+        S, Phi, vars_list, eqs_list, orig_keep_idx, var_source = pin_vars_without_trivial_monomials(
+            S, Phi, vars_list, eqs_list, orig_keep_idx, x0_ext, pinned=pinned_vars, var_source=var_source
         )
         print(f"  pin-orphans: S={S.shape} Phi={Phi.shape}")
 
-    S, Phi, vars_list, eqs_list, orig_keep_idx = cleanup_system(
-        S, Phi, vars_list, eqs_list, orig_keep_idx
+    # Fully expand affine factors into binary monomials (S in {0,1}, no factorization)
+    # before rounding so intermediate products keep full floating-point precision.
+    if expand_monomials:
+        S, Phi = expand_affine_monomials(S, Phi)
+        print(f"  expand: S={S.shape} Phi={Phi.shape} (binary monomials)")
+
+    # Publish coefficients at six decimals to remove symbolic round-off noise
+    # such as 0.9999999999999999 from the equations and the exported matrices.
+    S = _round_sparse(S, CPN_DECIMALS)
+    Phi = _round_sparse(Phi, CPN_DECIMALS)
+
+    # Clean up any monomial columns or variable rows orphaned by expansion/rounding.
+    S, Phi, vars_list, eqs_list, orig_keep_idx, var_source = cleanup_system(
+        S, Phi, vars_list, eqs_list, orig_keep_idx, var_source
     )
     print(f"  cleanup: S={S.shape} Phi={Phi.shape}")
 
     eqs_list = regenerate_eqs_list(S, Phi, vars_list)
 
+    x0_publish = np.round(x0_ext, CPN_DECIMALS)
+    pinned_publish = {
+        name: round(float(value), CPN_DECIMALS)
+        for name, value in pinned_vars.items()
+    }
+
     return CpnSystem(S=S, Phi=Phi, vars_list=vars_list, eqs_list=eqs_list,
-                     orig_keep_idx=orig_keep_idx, x0=x0, pinned_vars=pinned_vars,
-                     raw_eqs_list=raw_eqs_list)
+                     orig_keep_idx=orig_keep_idx, x0=x0_publish,
+                     pinned_vars=pinned_publish, raw_eqs_list=raw_eqs_list,
+                     var_source=var_source)
 
 
-def remove_numerically_satisfied(S, Phi, vars_list, eqs_list, orig_keep_idx, x0, tol=1e-10):
+def remove_numerically_satisfied(S, Phi, vars_list, eqs_list, orig_keep_idx, x0, tol=1e-10, var_source=None):
     """Remove equations whose residual Phi @ varphi(x0) is numerically zero.
 
     Catches cases the symbolic simplifier misses, e.g.
@@ -1149,7 +1733,7 @@ def remove_numerically_satisfied(S, Phi, vars_list, eqs_list, orig_keep_idx, x0,
     Phi = Phi[keep, :]
     eqs_list = [eqs_list[i] for i in np.where(keep)[0]]
 
-    return cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx)
+    return cleanup_system(S, Phi, vars_list, eqs_list, orig_keep_idx, var_source)
 
 
 def compute_jacobian_from_S(S: sparse.csc_matrix, v: np.ndarray) -> sparse.csc_matrix:

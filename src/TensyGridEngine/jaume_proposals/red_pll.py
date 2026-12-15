@@ -32,7 +32,7 @@ from openpyxl.utils import get_column_letter
 import VeraGridEngine as vge
 from VeraGridEngine.Utils.Symbolic.block import Block
 from VeraGridEngine.Utils.Symbolic.symbolic import Const
-from TensyGridEngine.cpn_utils import build_problems, compute_jacobian_from_S
+from TensyGridEngine.cpn_utils import build_problems_RMS, compute_jacobian_from_S
 
 Vnom = 100.0; Sbase = 100.0; fn = 50.0
 ws = 2.0 * math.pi * fn
@@ -47,7 +47,7 @@ grid.add_external_grid(bus=bus, api_obj=eg)
 load1 = vge.Load(P=0.3, Q=0.0)
 grid.add_load(bus=bus, api_obj=load1)
 
-problem, pf_res, rms_opt = build_problems(grid_filename=None, grid=grid)
+problem, pf_res, rms_opt = build_problems_RMS(grid_filename=None, grid=grid)
 print("Power flow:")
 print(pf_res.get_bus_df())
 
