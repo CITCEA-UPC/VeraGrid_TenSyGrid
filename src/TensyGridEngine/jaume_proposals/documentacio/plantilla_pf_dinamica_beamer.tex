@@ -698,6 +698,594 @@ print(res.get_bus_df())
 \end{frame}
 
 % ============================================================
+% Helper: IEEE 9-bus diagram highlighting one element family
+% Modes: bus | line | load | gen
+% ============================================================
+\newcommand{\ieeeNineHighlight}[1]{%
+\begin{tikzpicture}[
+    >=Stealth,
+    font=\sffamily\scriptsize,
+    bus/.style={line width=3pt, line cap=round, draw=black!22},
+    line/.style={thick, draw=black!22},
+    gen/.style={circle, draw=black!22, thick, minimum size=0.65cm, inner sep=0pt, font=\bfseries\small, text=black!28},
+    genstem/.style={thick, draw=black!22},
+    genlbl/.style={font=\tiny, text=black!28},
+    load/.style={->, thick, draw=black!22},
+    loadlbl/.style={font=\tiny, text=black!28},
+    infobox/.style={draw=black!18, rounded corners=2pt, fill=white, align=left, inner sep=3pt, font=\sffamily\tiny, text=black!30}
+]
+  \ifstrequal{#1}{bus}{%
+    \tikzset{
+      bus/.style={line width=5pt, line cap=round, draw=red!80!black},
+      infobox/.style={draw=red!75!black, rounded corners=2pt, fill=red!6, align=left, inner sep=3pt, font=\sffamily\tiny, text=black}
+    }%
+  }{}%
+  \ifstrequal{#1}{line}{%
+    \tikzset{
+      line/.style={line width=2.8pt, draw=red!80!black}
+    }%
+  }{}%
+  \ifstrequal{#1}{load}{%
+    \tikzset{
+      load/.style={->, line width=2.8pt, draw=red!80!black},
+      loadlbl/.style={font=\tiny\bfseries, text=red!75!black}
+    }%
+  }{}%
+  \ifstrequal{#1}{gen}{%
+    \tikzset{
+      gen/.style={circle, draw=red!80!black, fill=red!12, line width=2.2pt, minimum size=0.72cm, inner sep=0pt, font=\bfseries\small, text=red!80!black},
+      genstem/.style={line width=2.2pt, draw=red!80!black},
+      genlbl/.style={font=\tiny\bfseries, text=red!75!black}
+    }%
+  }{}%
+
+  % ================= BUSOS (BARRES) =================
+  \draw[bus] (0, 2) -- (1.8, 2);       % Bus 0 (Slack)
+  \draw[bus] (1, 6.2) -- (2.8, 6.2);   % Bus 4 (PQ)
+  \draw[bus] (0, 10) -- (1.8, 10);     % Bus 2 (PV)
+  \draw[bus] (2, 8.8) -- (3.8, 8.8);   % Bus 5 (PQ)
+  \draw[bus] (3.5, 0.8) -- (5.3, 0.8); % Bus 3 (PQ)
+  \draw[bus] (7.8, 10.8) -- (9.6, 10.8); % Bus 6 (PQ)
+  \draw[bus] (6.8, 5.8) -- (8.6, 5.8);   % Bus 1 (PV)
+  \draw[bus] (11.6, 5.8) -- (13.4, 5.8); % Bus 7 (PQ)
+  \draw[bus] (9.2, 0) -- (11, 0);       % Bus 8 (PQ)
+
+  % ================= GENERADORS =================
+  \draw[genstem] (0.9, 2) -- (0.9, 1.35);
+  \node[gen] (G0) at (0.9, 1.0) {$\sim$};
+  \node[genlbl, below=1pt of G0, align=center] {P +71.6 MW\\Q +27.0 MVAr};
+
+  \draw[genstem] (0.9, 10) -- (0.9, 9.35);
+  \node[gen] (G2) at (0.9, 9.0) {$\sim$};
+  \node[genlbl, below=1pt of G2, align=center] {P +85.0 MW\\Q -10.9 MVAr};
+
+  \draw[genstem] (7.7, 5.8) -- (7.7, 5.15);
+  \node[gen] (G1) at (7.7, 4.8) {$\sim$};
+  \node[genlbl, below=1pt of G1, align=center] {P +163.0 MW\\Q +6.7 MVAr};
+
+  % ================= CÀRREGUES =================
+  \draw[load] (1.9, 6.2) -- (1.9, 5.4) node[loadlbl, below, align=center] {P -90.0 MW\\Q -30.0 MVAr};
+  \draw[load] (8.7, 10.8) -- (8.7, 10.0) node[loadlbl, below, align=center] {P -100.0 MW\\Q -35.0 MVAr};
+  \draw[load] (10.1, 0) -- (10.1, -0.8) node[loadlbl, below, align=center] {P -125.0 MW\\Q -50.0 MVAr};
+
+  % ================= LÍNIES DE CONNEXIÓ =================
+  \draw[line] (1.4, 2) -- (3.8, 0.8);
+  \draw[line] (4.0, 0.8) -- (1.9, 6.2);
+  \draw[line] (2.6, 6.2) -- (2.2, 8.8);
+  \draw[line] (1.5, 10) -- (2.1, 8.8);
+  \draw[line] (3.4, 8.8) -- (8.1, 10.8);
+  \draw[line] (9.3, 10.8) -- (11.8, 5.8);
+  \draw[line] (8.6, 5.8) -- (11.6, 5.8);
+  \draw[line] (11.8, 5.8) -- (10.8, 0);
+  \draw[line] (9.5, 0) -- (5.0, 0.8);
+
+  % ================= ETIQUETES DE DADES DE BUS =================
+  \node[infobox, right=2pt] at (1.8, 2.3) {\textbf{0: bus 0 [Slack]}\\V = 358.80 kV\\1.0400$\angle$0.00$^\circ$ p.u.};
+  \node[infobox, right=2pt] at (1.8, 10.2) {\textbf{2: bus 2 [PV]}\\V = 353.62 kV\\1.0250$\angle$4.66$^\circ$ p.u.};
+  \node[infobox, right=2pt] at (3.8, 8.8) {\textbf{5: bus 5 [PQ]}\\V = 356.16 kV\\1.0324$\angle$1.97$^\circ$ p.u.};
+  \node[infobox, right=2pt] at (2.8, 6.2) {\textbf{4: bus 4 [PQ]}\\V = 349.37 kV\\1.0127$\angle$-3.69$^\circ$ p.u.};
+  \node[infobox, right=2pt] at (5.3, 0.8) {\textbf{3: bus 3 [PQ]}\\V = 353.90 kV\\1.0258$\angle$-2.22$^\circ$ p.u.};
+  \node[infobox, right=2pt] at (9.6, 10.8) {\textbf{6: bus 6 [PQ]}\\V = 350.48 kV\\1.0159$\angle$0.73$^\circ$ p.u.};
+  \node[infobox, above right=1pt] at (8.2, 5.9) {\textbf{1: bus 1 [PV]}\\V = 353.62 kV\\1.0250$\angle$9.28$^\circ$ p.u.};
+  \node[infobox, right=2pt] at (13.4, 5.8) {\textbf{7: bus 7 [PQ]}\\V = 353.89 kV\\1.0258$\angle$3.72$^\circ$ p.u.};
+  \node[infobox, right=2pt] at (11.0, 0.2) {\textbf{8: bus 8 [PQ]}\\V = 343.49 kV\\0.9956$\angle$-3.99$^\circ$ p.u.};
+\end{tikzpicture}%
+}
+
+% ============================================================
+\section{Equacions EMT de l'IEEE 9 busos (VeraGrid)}
+% ============================================================
+
+% --- Diagrama 1: Busos ---
+\begin{frame}{Element 1/4: Busos trifàsics (9 unitats)}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.67\textwidth}
+      \centering
+      \resizebox{!}{0.72\textheight}{\ieeeNineHighlight{bus}}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \begin{block}{Busos (\texttt{Bus})}
+        \footnotesize
+        \begin{itemize}
+          \item \textbf{9 busos} a la xarxa IEEE 9.
+          \item \textbf{0 estats} diferencials per bus.
+          \item \textbf{3 variables algebraiques} per bus: tensions instantànies $(v_A, v_B, v_C)$.
+          \item Imposen la llei de Kirchhoff de corrents (LKC) en cada fase.
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Slide 1: Bus ---
+\begin{frame}{Model EMT: Bus trifàsic (\texttt{Bus})}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \textbf{Variables i equacions nodals}
+      \begin{itemize}
+        \item Cada bus $b \in \{0,\dots,8\}$ aporta \textbf{3 variables algebraiques} (tensions instantànies de fase):
+          \[
+            \mathbf{v}_b(t) = \bigl(v_A(t),\, v_B(t),\, v_C(t)\bigr)^\top
+          \]
+        \item El problema EMT assembla el balanç de corrents (LKC) per fase amb tots els equips incidents $\mathcal{N}(b)$:
+          \[
+            \sum_{k \in \mathcal{N}(b)} i_{k,\phi}(t) = 0, \qquad \phi \in \{A, B, C\}
+          \]
+        \item Sense estats diferencials propis ($0$ estats/bus).
+      \end{itemize}
+    \end{column}
+
+    \begin{column}{0.49\textwidth}
+      \textbf{Resum DAE de \texttt{IEEE 9 Bus EMT.veragrid}}
+      \vspace{0.3em}
+      \begin{center}
+      \scriptsize
+      \begin{tabular}{lrrr}
+        \toprule
+        \textbf{Element} & \textbf{Uds.} & \textbf{Estats} & \textbf{Algebr.} \\
+        \midrule
+        Bus trifàsic & 9 & 0 & 27 \\
+        Línia en $\pi$ (\texttt{Pi}) & 9 & 81 & 108 \\
+        Càrrega RLC (\texttt{rlc\_load}) & 3 & 9 & 12 \\
+        Generador EMT complet & 3 & 57 & 63 \\
+        \midrule
+        \textbf{Total sistema} & \textbf{24} & \textbf{147} & \textbf{210} \\
+        \bottomrule
+      \end{tabular}
+      \end{center}
+      \vspace{0.2em}
+      \begin{block}{Dimensió total del model}
+        \centering\small $147$ variables d'estat + $210$ algebraiques = \textbf{357 equacions DAE}.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Diagrama 2: Línies ---
+\begin{frame}{Element 2/4: Línies de transmissió (9 unitats)}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.67\textwidth}
+      \centering
+      \resizebox{!}{0.72\textheight}{\ieeeNineHighlight{line}}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \begin{block}{Línies en $\pi$ (\texttt{Pi})}
+        \footnotesize
+        \begin{itemize}
+          \item \textbf{9 línies} acoblades trifàsicament.
+          \item \textbf{9 estats} per línia ($81$ al sistema): corrents sèrie i càrregues capacitives.
+          \item \textbf{12 variables algebraiques} per línia ($108$ al sistema).
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Slide 2: Línia Pi ---
+\begin{frame}{Model EMT: Línia trifàsica en $\pi$ (\texttt{Pi}, 9 unitats)}
+  \small
+  Per cada línia entre el bus $f$ i el bus $t$, amb matrius de fase $3\times 3$ ($\mathbf{R}$, $\mathbf{L}^{-1}$, $\mathbf{C}$):
+  \vspace{0.2em}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \begin{block}{Equacions diferencials (9 estats/línia)}
+        \footnotesize
+        Estats: $\mathbf{i}_{\mathrm{ser}},\, \mathbf{q}_f,\, \mathbf{q}_t \in \mathbb{R}^3$
+        \begin{align*}
+          \frac{\mathrm{d}\mathbf{i}_{\mathrm{ser}}}{\mathrm{d}t}
+            &= \mathbf{L}^{-1}\bigl(\mathbf{v}_f - \mathbf{v}_t - \mathbf{R}\,\mathbf{i}_{\mathrm{ser}}\bigr) \\[3pt]
+          \frac{\mathrm{d}\mathbf{q}_f}{\mathrm{d}t}
+            &= \mathbf{i}_{\mathrm{cap},f}, \qquad
+          \frac{\mathrm{d}\mathbf{q}_t}{\mathrm{d}t}
+            = \mathbf{i}_{\mathrm{cap},t}
+        \end{align*}
+      \end{block}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Equacions algebraiques (12 variables/línia)}
+        \footnotesize
+        Variables: $\mathbf{i}_{\mathrm{cap},f},\,\mathbf{i}_{\mathrm{cap},t},\,\mathbf{i}_f,\,\mathbf{i}_t \in \mathbb{R}^3$
+        \begin{align*}
+          \mathbf{q}_f &= \mathbf{C}\,\mathbf{v}_f, &
+          \mathbf{q}_t &= \mathbf{C}\,\mathbf{v}_t \\[3pt]
+          \mathbf{i}_f &= \mathbf{i}_{\mathrm{ser}} + \mathbf{i}_{\mathrm{cap},f}, &
+          \mathbf{i}_t &= -\mathbf{i}_{\mathrm{ser}} + \mathbf{i}_{\mathrm{cap},t}
+        \end{align*}
+      \end{block}
+    \end{column}
+  \end{columns}
+  \vspace{0.3em}
+  {\scriptsize \textbf{Nota:} $\mathbf{R}, \mathbf{L}^{-1}, \mathbf{C}$ acoblen les tres fases $(A,B,C)$ (matrius simètriques amb termes propis i mutus).}
+\end{frame}
+
+% --- Diagrama 3: Càrregues ---
+\begin{frame}{Element 3/4: Càrregues trifàsiques (3 unitats)}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.67\textwidth}
+      \centering
+      \resizebox{!}{0.72\textheight}{\ieeeNineHighlight{load}}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \begin{block}{Càrregues (\texttt{rlc\_load})}
+        \footnotesize
+        \begin{itemize}
+          \item \textbf{3 càrregues} als busos 4, 6 i 8.
+          \item \textbf{3 estats} per càrrega ($9$ al sistema): corrents inductius $i_{L,A,B,C}$.
+          \item \textbf{4 variables algebraiques} per càrrega ($12$ al sistema): $v_{N,\mathrm{int}}$ i $i_{A,B,C}$.
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Slide 3: Càrrega RLC ---
+\begin{frame}{Model EMT: Càrrega RLC trifàsica (\texttt{rlc\_load}, 3 unitats)}
+  \small
+  Càrrega en estrella aïllada amb branca $R_\phi \parallel L_\phi$ per fase ($\phi \in \{A,B,C\}$) i neutre flotant intern $v_{N,\mathrm{int}}$:
+  \vspace{0.2em}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Equacions diferencials (3 estats)}
+        \footnotesize
+        Estats: $i_{L,A},\, i_{L,B},\, i_{L,C}$
+        \[
+          \frac{\mathrm{d}i_{L,\phi}}{\mathrm{d}t} = -\frac{v_\phi - v_{N,\mathrm{int}}}{L_\phi}, \quad \phi \in \{A,B,C\}
+        \]
+      \end{block}
+      \vspace{0.3em}
+      \begin{block}{Inicialització estacionària}
+        \footnotesize
+        $i_{L,A}(0) = \dfrac{v_C - v_B}{\sqrt{3}\,\omega_b L_A}$ (i permutacions cícliques).
+      \end{block}
+    \end{column}
+
+    \begin{column}{0.49\textwidth}
+      \begin{block}{Equacions algebraiques (4 variables)}
+        \footnotesize
+        Variables: $v_{N,\mathrm{int}},\, i_A,\, i_B,\, i_C$
+        \begin{align*}
+          i_\phi + \frac{v_\phi - v_{N,\mathrm{int}}}{R_\phi} - i_{L,\phi} &= 0, \quad \phi\in\{A,B,C\} \\[3pt]
+          i_A + i_B + i_C &= 0 \quad (\text{LKC neutre})
+        \end{align*}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Diagrama 4: Generadors ---
+\begin{frame}{Element 4/4: Generadors síncrons (3 unitats)}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.67\textwidth}
+      \centering
+      \resizebox{!}{0.72\textheight}{\ieeeNineHighlight{gen}}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \begin{block}{Generador EMT complet}
+        \footnotesize
+        \begin{itemize}
+          \item \textbf{3 unitats} als busos 0, 1 i 2.
+          \item \textbf{19 estats + 21 algebr.} per unitat ($57 + 63$ al sistema).
+          \item \textbf{4 subblocs}: Màquina síncrona, \textit{Governor}, PSS i \textit{Exciter}/AVR.
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Slide 4: Generador (1/4) Màquina síncrona ---
+\begin{frame}{Generador EMT (1/4): Màquina síncrona (3 unitats)}
+  \setlength{\abovedisplayskip}{1.5pt}
+  \setlength{\belowdisplayskip}{2.5pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \textbf{\scriptsize Equacions diferencials (9 estats)}
+      {\scriptsize
+      \par\vspace{2pt}\noindent\textcolor{principal}{\textbf{1. Dinàmica mecànica (angle i oscil·lació del rotor):}}
+      \begin{align*}
+        \dot{\theta} &= \omega_b\,\omega, \qquad
+        2H\,\dot{\omega} = T_m - T_e - D(\omega - \omega_s)
+      \end{align*}
+      \noindent\textcolor{principal}{\textbf{2. Fluxos de l'estator en eixos $dq0$:}}
+      \begin{align*}
+        \dot{\psi}_d &= \omega_b\,(r_a i_d + \omega\psi_q + v_d) \\
+        \dot{\psi}_q &= \omega_b\,(r_a i_q - \omega\psi_d + v_q), \quad
+        \dot{\psi}_0 = \omega_b\,(r_a i_0 + v_0)
+      \end{align*}
+      \noindent\textcolor{principal}{\textbf{3. Bobinat de camp i amortidors (eixos $d,q$):}}
+      \begin{align*}
+        \dot{e}'_q &= \frac{V_f - I_{R,\mathrm{pu}}}{T'_{d0}}, \quad
+        \dot{\psi}''_d = \frac{-\psi''_d + e'_q - (x'_d - x_l)i_d}{T''_{d0}} \\
+        \dot{e}'_d &= \frac{-e'_d + (x_q - x'_q)(\gamma_{q1}i_q - \gamma_{q2}\psi''_q - \gamma_{q2}e'_d)}{T'_{q0}} \\
+        \dot{\psi}''_q &= \frac{-\psi''_q - e'_d - (x'_q - x_l)i_q}{T''_{q0}}
+      \end{align*}
+      }
+    \end{column}
+
+    \begin{column}{0.49\textwidth}
+      \textbf{\scriptsize Equacions algebraiques (13 variables)}
+      {\scriptsize
+      \par\vspace{2pt}\noindent\textcolor{principal}{\textbf{4. Transformació de Park ($abc \leftrightarrow dq0$):}}
+      \begin{align*}
+        v_d &= -\tfrac{2}{3}\sum_{\phi} v_\phi \cos\theta_\phi, \quad
+        v_q = \tfrac{2}{3}\sum_{\phi} v_\phi \sin\theta_\phi \\
+        v_0 &= \tfrac{1}{3}(v_A + v_B + v_C), \quad
+        i_\phi = i_q\sin\theta_\phi - i_d\cos\theta_\phi + i_0
+      \end{align*}
+      \noindent\textcolor{principal}{\textbf{5. Enllaços flux--corrent (circuit subtransitori):}}
+      \begin{align*}
+        \psi_d + x''_d i_d &= \gamma_{d1}e'_q + (1-\gamma_{d1})\psi''_d \\
+        \psi_q + x''_q i_q &= -\gamma_{q1}e'_d + (1-\gamma_{q1})\psi''_q, \quad
+        \psi_0 + x_0 i_0 = 0
+      \end{align*}
+      \noindent\textcolor{principal}{\textbf{6. Parell, potències instantànies i corrent de camp:}}
+      \begin{align*}
+        T_e &= \tfrac{1}{2}(\psi_d i_q - \psi_q i_d), \quad
+        p_e = \tfrac{1}{3}\sum_{\phi} v_\phi i_\phi \\
+        q_e &= \tfrac{1}{3\sqrt{3}}\bigl[(v_A-v_B)i_C + (v_B-v_C)i_A + (v_C-v_A)i_B\bigr] \\
+        I_{R,\mathrm{pu}} &= e'_q + (x_d - x'_d)\bigl(\gamma_{d1}i_d - \gamma_{d2}\psi''_d + \gamma_{d2}e'_q\bigr)
+      \end{align*}
+      \vspace{-0.4em}
+      \tiny Amb $\phi\in\{A,B,C\}$ i $\theta_{A,B,C} = \theta,\; \theta - \tfrac{2\pi}{3},\; \theta + \tfrac{2\pi}{3}$.
+      }
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Slide 5: Generador (2/4) Governor ---
+\begin{frame}{Generador EMT (2/4): Regulador de velocitat (\textit{Governor})}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.53\textwidth}
+      \begin{block}{Equació diferencial (1 estat: $y_{\mathrm{gov0}}$)}
+        \small
+        \[
+          T_{1,\mathrm{gov}}\frac{\mathrm{d}y_{\mathrm{gov0}}}{\mathrm{d}t}
+          = K(\omega_{\mathrm{ref}} - \omega) + (T_e - P_{m,\mathrm{ref}}) - y_{\mathrm{gov0}}
+        \]
+      \end{block}
+      \vspace{0.3em}
+      \begin{block}{Equacions algebraiques (2 variables: $y_{2,3,\mathrm{gov}},\, T_m$)}
+        \small
+        \begin{align*}
+          y_{2,3,\mathrm{gov}} &= \operatorname{sat}_{[P_{\min},\,P_{\max}]}\!\bigl(P_{m,\mathrm{ref}} + y_{\mathrm{gov0}}\bigr) \\
+          T_m &= y_{2,3,\mathrm{gov}}
+        \end{align*}
+      \end{block}
+    \end{column}
+
+    \begin{column}{0.44\textwidth}
+      \begin{alertblock}{Codificació simbòlica de la saturació}
+        \footnotesize
+        A VeraGrid, cada saturació s'expressa exactament amb funcions esglaó de Heaviside $H(\cdot)$:
+        \[
+          \operatorname{sat}_{[a,b]}(u) = a + (u-a)H(u-a) - (u-b)H(u-b)
+        \]
+        Això permet avaluar el residu sense ramificació, però introdueix esdeveniments no suaus quan $u$ arriba a $P_{\min}$ o $P_{\max}$.
+      \end{alertblock}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Slide 6: Generador (3/4) Stabilizer (PSS) ---
+\begin{frame}{Generador EMT (3/4): Estabilitzador de potència (PSS)}
+  \small
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.51\textwidth}
+      \begin{block}{Equacions diferencials (4 estats)}
+        \footnotesize
+        Estats: $y_{s1}, y_{s2}, y_{s4}, y_{s5}$ (amb $u_{s4} := y_{s4} + 5(y_{s3} - y_{s4})$)
+        \begin{align*}
+          0.02\,\dot{y}_{s1} &= (\omega - 1) - y_{s1} \\
+          10\,\dot{y}_{s2}   &= y_{s1} - y_{s2} \\
+          0.02\,\dot{y}_{s4} &= y_{s3} - y_{s4} \\
+          0.1\,\dot{y}_{s5}  &= u_{s4} - y_{s5}
+        \end{align*}
+      \end{block}
+    \end{column}
+
+    \begin{column}{0.46\textwidth}
+      \begin{block}{Equacions algebraiques (2 variables: $y_{s3}, V_{\mathrm{pss}}$)}
+        \footnotesize
+        \begin{align*}
+          y_{s3} &= K_s\,(y_{s1} - y_{s2}) \\[4pt]
+          V_{\mathrm{pss}} &= \operatorname{sat}_{[V_{\mathrm{pss},\min},\,V_{\mathrm{pss},\max}]}\!\bigl(y_{s5} + 0.2\,(u_{s4} - y_{s5})\bigr)
+        \end{align*}
+      \end{block}
+      \vspace{0.3em}
+      \textbf{\footnotesize Estructura de control:}
+      {\scriptsize
+      \begin{itemize}
+        \item Filtre passa-baix de $\Delta\omega$ ($T=0.02\,\mathrm{s}$) i filtre \textit{washout} ($T_w=10\,\mathrm{s}$).
+        \item Guany $K_s$, dues etapes \textit{lead--lag} i limitador de sortida.
+      \end{itemize}
+      }
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Slide 7: Generador (4/4) Exciter / AVR ---
+\begin{frame}{Generador EMT (4/4): Excitador / AVR (\texttt{exciter})}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Equacions diferencials (5 estats: $y_{e1\text{--}4}, V_f$)}
+        \scriptsize
+        Sigui $e_v := U_{s,\mathrm{ref}} + V_{\mathrm{pss}} - y_{e1} - y_{e2}$:
+        \begin{align*}
+          0.08\,\dot{y}_{e1} &= V_m - y_{e1} \\
+          \dot{y}_{e2}       &= 0.03\,V_f - y_{e2} \\
+          10\,\dot{y}_{e3}   &= e_v - y_{e3} \\
+          0.1\,\dot{y}_{e4}  &= 50\bigl(y_{e3} + 0.1(e_v - y_{e3})\bigr) - y_{e4} \\
+          0.5\,\dot{V}_f     &= E_{fe} - u_{\mathrm{aux}}
+        \end{align*}
+      \end{block}
+    \end{column}
+
+    \begin{column}{0.49\textwidth}
+      \begin{block}{Equacions algebraiques (4 variables)}
+        \scriptsize
+        Variables: $V_m,\, V_{e,\max},\, u_{\mathrm{aux}},\, E_{fe}$
+        \begin{align*}
+          V_m &= \sqrt{\tfrac{1}{3}(v_A^2 + v_B^2 + v_C^2)} \\[2pt]
+          V_{e,\max} &= \operatorname{sat}_{[V_{e,\min}^{\mathrm{sub}},\,V_{e,\max}^{\mathrm{sub}}]}\!\bigl(V_{fe,\max} - 0.1\,\lvert I_{R,\mathrm{pu}}\rvert\bigr) \\[2pt]
+          E_{fe} &= \operatorname{sat}_{[-2,\,V_{e,\max}]}(y_{e4}) \\[2pt]
+          u_{\mathrm{aux}} &= V_f + A_{\mathrm{ex}}\tilde{V}_f\bigl(\mathrm{e}^{B_{\mathrm{ex}}(\tilde{V}_f - S_{e,\mathrm{th}})} - 1\bigr)H(\tilde{V}_f - S_{e,\mathrm{th}})
+        \end{align*}
+        {\tiny on $\tilde{V}_f := \operatorname{sat}_{[0,\,10^6]}(V_f)$ modela la saturació exponencial de l'excitador.}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Slide 8: Com canviar el template a un IBR a la GUI ---
+\begin{frame}{Canvi de \textit{template} a un IBR a la GUI de VeraGrid}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.50\textwidth}
+      \begin{block}{Opció 1: Catàleg + taula \texttt{Database}}
+        \footnotesize
+        \begin{enumerate}\setlength{\itemsep}{1pt}
+          \item \texttt{Model} $\to$ \texttt{Add default catalogue} $\to$ \texttt{EMT model templates}.
+          \item Marcar el \textit{template} IBR (p.\,ex.\ \texttt{PV plant grid following}) i \texttt{OK}.
+          \item Pestanya \texttt{Database} $\to$ \texttt{Objects} $\to$ \texttt{Generator} (filtre \texttt{EMT}).
+          \item A la columna \texttt{emt\_template} del generador (p.\,ex.\ \texttt{gen 2}), triar l'IBR: es clona i es reconnecta sol.
+        \end{enumerate}
+      \end{block}
+      \vspace{0.15em}
+      \begin{block}{Coherència PF (bus PQ)}
+        \scriptsize
+        Al \texttt{Generator editor} (o \texttt{Database}, filtre \texttt{PF}), canviar \texttt{control\_mode} de \texttt{V} (PV) a \texttt{Q} (PQ), mantenint \texttt{tpe = Synchronous} (\texttt{Asynchronous} modela màquines d'inducció, no IBR).
+      \end{block}
+    \end{column}
+
+    \begin{column}{0.47\textwidth}
+      \begin{block}{Opció 2: Directament a l'\texttt{EMT Editor}}
+        \footnotesize
+        \begin{enumerate}\setlength{\itemsep}{2pt}
+          \item Clic dret sobre el dispositiu $\to$ \texttt{EMT Editor}.
+          \item Barra d'eines: \texttt{Delete all} (esborra el model actual conservant els ports del bus).
+          \item Panel \texttt{Library} $\to$ \texttt{Devices} $\to$ \texttt{Native} $\to$ \texttt{Generators and sources} $\to$ arrossegar \texttt{PV plant grid following}, connectar els ports $v_{ABC}, i_{ABC}$ i prémer \texttt{Save} (\texttt{Ctrl+S}).
+        \end{enumerate}
+      \end{block}
+      \vspace{0.2em}
+      \begin{alertblock}{Compatibilitat per tipus de dispositiu}
+        \scriptsize
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item \texttt{Generator}: \texttt{PV plant grid following}, \texttt{PV power plant} (GFL).
+          \item \texttt{VSC} (bus DC $\leftrightarrow$ bus AC): \texttt{VSC Grid-Forming (GFM)}, \texttt{Full pseudo converter}.
+          \item \texttt{Battery}: \texttt{BESS} (GFL).
+        \end{itemize}
+      \end{alertblock}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Slide 9: IBR EMT (GFL) PV plant grid following ---
+\begin{frame}{IBR EMT (GFL): \texttt{PV plant grid following} (\texttt{Generator})}
+  \framesubtitle{\scriptsize Estructura modular en 6 subblocs (\texttt{pv\_level1}, \texttt{vsc}, \texttt{pll}, \texttt{inner\_loop}, \texttt{outer\_loop}, \texttt{transformer}): \textbf{14 estats} i \textbf{45 variables algebraiques}.}
+  \setlength{\abovedisplayskip}{3pt}\setlength{\belowdisplayskip}{3pt}
+  \setlength{\abovedisplayshortskip}{2pt}\setlength{\belowdisplayshortskip}{2pt}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \begin{block}{PLL i filtre $RL$ / transformador en $dq0$ (5 estats)}
+        \scriptsize
+        \textbf{PLL} ($\theta_{\mathrm{pll}}, \xi_{\mathrm{pll}}$; alg.\ $\omega_{\mathrm{pll}}$):
+        \begin{align*}
+          \dot{\theta}_{\mathrm{pll}} &= \omega_{\mathrm{pll}}, \qquad
+          \dot{\xi}_{\mathrm{pll}} = -k_{i,\mathrm{pll}}\,v_q \\
+          \omega_{\mathrm{pll}} &= \omega_{\mathrm{base}} - k_{p,\mathrm{pll}}\,v_q + \xi_{\mathrm{pll}}
+        \end{align*}
+        \textbf{Corrents $dq0$} ($i_d, i_q, i_0$, Park $abc \leftrightarrow dq0$ amb $\theta_{\mathrm{pll}}$):
+        \begin{align*}
+          \frac{L_{\mathrm{eq}}}{\omega_{\mathrm{base}}}\dot{i}_d &= v_d - v_{\mathrm{cmd},d} - R_{\mathrm{eq}}i_d + \frac{\omega_{\mathrm{pll}}}{\omega_{\mathrm{base}}}L_{\mathrm{eq}}i_q \\
+          \frac{L_{\mathrm{eq}}}{\omega_{\mathrm{base}}}\dot{i}_q &= v_q - v_{\mathrm{cmd},q} - R_{\mathrm{eq}}i_q - \frac{\omega_{\mathrm{pll}}}{\omega_{\mathrm{base}}}L_{\mathrm{eq}}i_d \\
+          \frac{L_{\mathrm{eq}}}{\omega_{\mathrm{base}}}\dot{i}_0 &= -i_0
+        \end{align*}
+      \end{block}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Llaç intern de corrent (3 estats: $\xi_{id}, \xi_{iq}, \xi_{i0}$)}
+        \scriptsize
+        Per a $\alpha \in \{d, q, 0\}$:
+        \begin{align*}
+          \dot{\xi}_{i\alpha} &= k_{i,i}\bigl(i_{\alpha,\mathrm{ref}} - i_\alpha + k_{\mathrm{aw}}(v_{\mathrm{cmd},\alpha} - v_{\mathrm{cmd},\alpha}^u)\bigr) \\
+          v_{\mathrm{cmd},d}^u &= v_d - R_{\mathrm{eq}}i_d + \tfrac{\omega_{\mathrm{pll}}}{\omega_{\mathrm{base}}}L_{\mathrm{eq}}i_q - \bigl(k_{p,i}(i_{d,\mathrm{ref}}-i_d)+\xi_{id}\bigr)
+        \end{align*}
+        {\tiny (anàleg en $q,0$), amb saturació circular $\lVert\mathbf{v}_{\mathrm{cmd}}\rVert \le v_{\lim}(v_{\mathrm{dc}})$.}
+      \end{block}
+      \vspace{0.15em}
+      \begin{block}{Llaç extern, bus DC i etapa PV (6 estats)}
+        \scriptsize
+        \textbf{Enllaç DC i MPPT}:
+        \[
+          C_{\mathrm{dc}}\dot{v}_{\mathrm{dc}} = i_{\mathrm{dc}} - i_{\mathrm{dc,conv}} - \frac{v_{\mathrm{dc}}}{R_{\mathrm{dc}}}, \quad
+          t_{\mathrm{mppt}}\dot{p}_{\mathrm{mppt}} = p_{\mathrm{avail}} - p_{\mathrm{mppt}}
+        \]
+        \textbf{Control extern}: mesures filtrades $\tau_{\mathrm{meas}}\dot{P}_f = P - P_f$, $\tau_{\mathrm{meas}}\dot{Q}_f = Q - Q_f$, PI externs ($\xi_{v\mathrm{dc}}, \xi_q$) i límit circular $\sqrt{i_{d,\mathrm{ref}}^2+i_{q,\mathrm{ref}}^2} \le i_{\max}$.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% --- Slide 10: IBR EMT (GFM) VSC Grid-Forming ---
+\begin{frame}{IBR EMT (GFM): \texttt{VSC Grid-Forming (GFM)} (\texttt{VSC})}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \begin{block}{Equacions diferencials (6 estats: $i_A, i_B, i_C, \theta, \omega, E_{\mathrm{pk}}$)}
+        \footnotesize
+        \textbf{Filtre $RL$ trifàsic} ($p \in \{A,B,C\}$):
+        \[
+          \frac{X_s}{\omega_{\mathrm{base}}}\frac{\mathrm{d}i_p}{\mathrm{d}t} = v_p - R_s i_p - e_p
+        \]
+        \textbf{Control \textit{droop} $P\text{--}f$ i $Q\text{--}V$} (sense PLL):
+        \begin{align*}
+          \dot{\theta} &= \omega_{\mathrm{base}}\,\omega \\
+          \tau_\omega\,\dot{\omega} &= \omega_{\mathrm{ref}} - K_{dp}(P_e - P_{\mathrm{ref}}) - \omega \\
+          \tau_v\,\dot{E}_{\mathrm{pk}} &= V_{\mathrm{ref}} - K_{dq}(Q_e - Q_{\mathrm{ref}}) - E_{\mathrm{pk}}
+        \end{align*}
+      \end{block}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Equacions algebraiques (6 variables: $e_{ABC}, P_e, Q_e, i_{\mathrm{dc}}$)}
+        \footnotesize
+        \begin{align*}
+          e_p &= E_{\mathrm{pk}}\sin(\theta + \phi_p),\;\phi_p\in\{0,-\tfrac{2\pi}{3},\tfrac{2\pi}{3}\} \\[2pt]
+          P_e &= -\tfrac{1}{3}(v_A i_A + v_B i_B + v_C i_C) \\[2pt]
+          Q_e &= -\tfrac{1}{3\sqrt{3}}\bigl[(v_A-v_B)i_C + (v_B-v_C)i_A \\
+              &\qquad\qquad + (v_C-v_A)i_B\bigr] \\[2pt]
+          i_{\mathrm{dc}} v_{\mathrm{dc}} &= P_e
+        \end{align*}
+      \end{block}
+      \vspace{0.2em}
+      \begin{alertblock}{Requisit topològic}
+        \scriptsize
+        Aquest \textit{template} està registrat per a dispositius \texttt{VSC} (connexió bus DC $\leftrightarrow$ bus AC). Per substituir un generador de l'IEEE 9 busos per un GFM, cal afegir un bus DC i un enllaç \texttt{VSC} al bus AC corresponent.
+      \end{alertblock}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ============================================================
 % TANCAMENT
 % ============================================================
 {
