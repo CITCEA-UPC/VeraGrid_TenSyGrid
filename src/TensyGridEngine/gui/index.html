@@ -775,40 +775,120 @@
       font-size: 14px;
       margin-right: 4px;
     }
-    .node-chips {
+    .node-legend {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
-      margin-top: 10px;
-      max-height: 120px;
-      overflow-y: auto;
+      gap: 12px;
+      align-items: center;
+      margin-top: 12px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .node-legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .node-legend-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+    .node-chips {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+      gap: 8px;
+      margin-top: 8px;
     }
     .node-chip {
-      font-size: 11px;
-      padding: 3px 8px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1.5px solid var(--border);
       background: #fff;
-      white-space: nowrap;
+      transition: all 0.15s ease;
+      user-select: none;
+    }
+    .node-chip-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      font-size: 12px;
+    }
+    .node-chip-meta {
+      font-size: 11px;
+      opacity: 0.85;
+    }
+    .node-chip-badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
     }
     .node-chip.idle {
       border-color: #10b981;
-      background: rgba(16, 185, 129, 0.1);
+      background: rgba(16, 185, 129, 0.08);
       color: #065f46;
+      cursor: pointer;
+    }
+    .node-chip.idle:hover {
+      background: rgba(16, 185, 129, 0.18);
+      transform: translateY(-1px);
     }
     .node-chip.mix {
       border-color: #f59e0b;
-      background: rgba(245, 158, 11, 0.1);
+      background: rgba(245, 158, 11, 0.09);
       color: #92400e;
+      cursor: pointer;
+    }
+    .node-chip.mix:hover {
+      background: rgba(245, 158, 11, 0.2);
+      transform: translateY(-1px);
+    }
+    .node-chip.selected {
+      border-color: var(--blue);
+      background: rgba(0, 123, 255, 0.14);
+      color: #004085;
+      box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.22);
+    }
+    .node-chip.selected .node-chip-badge {
+      background: var(--blue);
+      color: #fff;
     }
     .node-chip.alloc {
-      border-color: #cbd5e1;
-      background: #f1f5f9;
-      color: #64748b;
+      border-color: #f97316;
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(249, 115, 22, 0.08),
+        rgba(249, 115, 22, 0.08) 6px,
+        rgba(249, 115, 22, 0.14) 6px,
+        rgba(249, 115, 22, 0.14) 12px
+      );
+      color: #9a3412;
+      cursor: not-allowed;
+      opacity: 0.85;
+    }
+    .node-chip.alloc .node-chip-badge {
+      background: rgba(249, 115, 22, 0.2);
+      color: #9a3412;
     }
     .node-chip.down {
       border-color: #ef4444;
-      background: rgba(239, 68, 68, 0.08);
+      background: rgba(239, 68, 68, 0.1);
+      color: #991b1b;
+      cursor: not-allowed;
+      opacity: 0.7;
+      text-decoration: line-through;
+    }
+    .node-chip.down .node-chip-badge {
+      background: rgba(239, 68, 68, 0.2);
       color: #991b1b;
     }
     .cluster-note {
@@ -853,65 +933,76 @@
           <div class="card-title" style="margin-bottom:0">Execution Environment</div>
           <div class="mode-toggle" role="group" aria-label="Execution mode">
             <button id="mode-local-btn" class="active" onclick="setExecutionMode('local')">Local (venv)</button>
-            <button id="mode-cluster-btn" onclick="setExecutionMode('cluster')">Clúster COMPSs (Slurm)</button>
+            <button id="mode-cluster-btn" onclick="setExecutionMode('cluster')">Cluster COMPSs (Slurm)</button>
           </div>
         </div>
 
         <div id="cluster-panel" style="display:none;margin-top:10px">
           <div class="cluster-grid">
             <div class="cluster-field">
-              <label for="cluster-host">Clúster (Host SSH)</label>
+              <label for="cluster-host">Cluster (SSH Host)</label>
               <input id="cluster-host" type="text" value="iocex.upc.edu" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field" style="max-width:110px">
-              <label for="cluster-port">Port SSH</label>
+              <label for="cluster-port">SSH Port</label>
               <input id="cluster-port" type="number" value="1022" min="1" max="65535" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field">
-              <label for="cluster-user">Usuari del clúster</label>
-              <input id="cluster-user" type="text" placeholder="nom.cognom" onchange="saveClusterConfig()">
+              <label for="cluster-user">Cluster Username</label>
+              <input id="cluster-user" type="text" placeholder="first.last" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field">
-              <label for="cluster-partition">Partició Slurm</label>
+              <label for="cluster-partition">Slurm Partition</label>
               <input id="cluster-partition" type="text" value="dops" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field">
-              <label for="cluster-max-machines">Màx. màquines</label>
+              <label for="cluster-max-machines">Max Machines</label>
               <input id="cluster-max-machines" type="number" value="5" min="1" max="64" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field">
-              <label for="cluster-cores">Cores / màquina</label>
+              <label for="cluster-cores">Cores / Machine</label>
               <input id="cluster-cores" type="number" value="4" min="1" max="128" oninput="recalcClusterRam()" onchange="recalcClusterRam()">
             </div>
             <div class="cluster-field">
-              <label for="cluster-ram-per-core">RAM / core (GB)</label>
+              <label for="cluster-ram-per-core">RAM / Core (GB)</label>
               <input id="cluster-ram-per-core" type="number" value="4" min="1" max="64" step="1" oninput="recalcClusterRam()" onchange="recalcClusterRam()">
             </div>
             <div class="cluster-field">
-              <label for="cluster-ram">RAM / màquina (GB)</label>
+              <label for="cluster-ram">RAM / Machine (GB)</label>
               <input id="cluster-ram" type="number" value="16" min="2" max="512" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field">
-              <label for="cluster-time">Temps màx. (min)</label>
+              <label for="cluster-time">Max Time (min)</label>
               <input id="cluster-time" type="number" value="30" min="2" max="1440" onchange="saveClusterConfig()">
             </div>
           </div>
 
           <div class="cluster-actions">
-            <button id="cluster-connect-btn" class="btn btn-primary" onclick="connectAndInspectCluster()">Connectar i veure màquines</button>
-            <button id="cluster-ssh-btn" class="btn btn-secondary" onclick="openSshSetupModal()">Configurar clau SSH automàticament</button>
-            <button id="cluster-venv-btn" class="btn btn-secondary" onclick="bootstrapRemoteVenv()">Preparar venv (~/tensygrid_compss)</button>
-            <button class="btn btn-secondary" onclick="showGosXmlModal()">Exportar XML (GOS)</button>
+            <button id="cluster-connect-btn" class="btn btn-primary" onclick="connectAndInspectCluster()">Connect &amp; Inspect Nodes</button>
+            <button id="cluster-ssh-btn" class="btn btn-secondary" onclick="openSshSetupModal()">Auto-Setup SSH Key</button>
+            <button id="cluster-venv-btn" class="btn btn-secondary" onclick="bootstrapRemoteVenv()">Prepare Remote venv (~/tensygrid_compss)</button>
+            <button class="btn btn-secondary" onclick="showGosXmlModal()">Export GOS XML</button>
             <span id="cluster-conn-status" class="status-indicator idle" style="margin-left:auto">
-              <span>No connectat</span>
+              <span>Not connected</span>
             </span>
           </div>
 
           <div id="cluster-nodes-container" style="display:none">
             <div id="cluster-summary-bar" class="cluster-summary-bar"></div>
             <div id="cluster-ram-note" class="cluster-note" style="display:none"></div>
+            <div class="node-legend">
+              <span class="node-legend-item"><span class="node-legend-dot" style="background:var(--blue)"></span>Selected (click to deselect)</span>
+              <span class="node-legend-item"><span class="node-legend-dot" style="background:#10b981"></span>Available (click to select)</span>
+              <span class="node-legend-item"><span class="node-legend-dot" style="background:#f97316"></span>Occupied</span>
+              <span class="node-legend-item"><span class="node-legend-dot" style="background:#ef4444"></span>Down / Drained</span>
+              <span style="margin-left:auto;display:inline-flex;gap:6px">
+                <button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="autoSelectClusterNodes()">Auto</button>
+                <button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="selectAllAvailableNodes()">All Available</button>
+                <button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="clearSelectedNodes()">Clear</button>
+              </span>
+            </div>
             <div id="cluster-node-chips" class="node-chips"></div>
-            <div id="cluster-jobs-info" style="margin-top:8px;font-size:12px;color:var(--muted)"></div>
+            <div id="cluster-jobs-info" style="margin-top:10px;font-size:12px;color:var(--muted)"></div>
           </div>
         </div>
       </div>
@@ -1190,7 +1281,7 @@
               <button id="cancel-contingency-btn" class="btn btn-danger" onclick="cancelContingency()"
                 style="display:none">Stop</button>
               <button id="run-batch-n1-btn" class="btn btn-secondary" onclick="runBatchContingencies()"
-                title="Executa totes les contingències N-1 en paral·lel (distribuït amb PyCOMPSs en mode clúster)">Scan All N-1 (COMPSs)</button>
+                title="Run all N-1 contingencies in parallel (distributed with PyCOMPSs in Cluster mode)">Scan All N-1 (COMPSs)</button>
               <button id="cancel-batch-n1-btn" class="btn btn-danger" onclick="cancelBatchContingencies()"
                 style="display:none">Stop N-1</button>
             </div>
@@ -1467,7 +1558,7 @@
       try {
         const execCfg = getExecutionPayload();
         if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
-          throw new Error("Introdueix el nom d'usuari del clúster abans d'executar.");
+          throw new Error('Please enter the cluster username before running.');
         }
         const res = await fetch('/api/run', {
           method: 'POST',
@@ -1486,8 +1577,8 @@
         const startInfo = await res.json();
         if (startInfo.mode === 'cluster') {
           document.getElementById('log-output').textContent =
-            `Enviat a Slurm/COMPSs (Job ID: ${startInfo.job_id}, nodes: ${startInfo.num_nodes}, cores/node: ${startInfo.cores_per_node}, RAM: ${startInfo.node_memory_mb} MB)\n` +
-            (startInfo.ram_adjustment_note ? `Nota RAM: ${startInfo.ram_adjustment_note}\n` : '');
+            `Submitted to Slurm/COMPSs (Job ID: ${startInfo.job_id}, nodes: ${startInfo.num_nodes}, cores/node: ${startInfo.cores_per_node}, RAM: ${startInfo.node_memory_mb} MB)\n` +
+            (startInfo.ram_adjustment_note ? `RAM note: ${startInfo.ram_adjustment_note}\n` : '');
         }
 
         pollStatus();
@@ -2283,7 +2374,7 @@
       try {
         const execCfg = getExecutionPayload();
         if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
-          throw new Error("Introdueix el nom d'usuari del clúster abans d'executar.");
+          throw new Error('Please enter the cluster username before running.');
         }
         const res = await fetch('/api/run-contingency', {
           method: 'POST',
@@ -2611,6 +2702,43 @@
     // ---------------- Cluster / COMPSs Config & localStorage ----------------
     const CLUSTER_STORAGE_KEY = 'tensygrid_cluster_config_v3';
     let currentExecutionMode = 'local';
+    let lastClusterNodesData = null;
+    let selectedClusterNodes = new Set();
+    let clusterRefreshTimer = null;
+    let clusterRefreshInFlight = false;
+
+    function startClusterAutoRefresh() {
+      stopClusterAutoRefresh();
+      clusterRefreshTimer = setInterval(refreshClusterNodesSilent, 10000);
+    }
+
+    function stopClusterAutoRefresh() {
+      if (clusterRefreshTimer !== null) {
+        clearInterval(clusterRefreshTimer);
+        clusterRefreshTimer = null;
+      }
+    }
+
+    async function refreshClusterNodesSilent() {
+      if (currentExecutionMode !== 'cluster' || document.hidden || clusterRefreshInFlight) return;
+      const cfg = getClusterConfig();
+      if (!cfg.username || !cfg.host) return;
+      clusterRefreshInFlight = true;
+      try {
+        const res = await fetch('/api/cluster/nodes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg),
+        });
+        if (!res.ok) return;
+        const nodesData = await res.json();
+        renderClusterNodes(nodesData, false);
+      } catch (e) {
+        // Ignore transient network hiccups during background polling
+      } finally {
+        clusterRefreshInFlight = false;
+      }
+    }
 
     function recalcClusterRam() {
       const cores = Math.max(1, parseInt(document.getElementById('cluster-cores').value, 10) || 4);
@@ -2633,6 +2761,7 @@
         ram_per_core_gb: ramPerCore,
         ram_gb: ramGb,
         exec_time_min: Math.max(2, parseInt(document.getElementById('cluster-time').value, 10) || 30),
+        selected_nodes: Array.from(selectedClusterNodes),
       };
     }
 
@@ -2660,6 +2789,9 @@
       document.getElementById('mode-local-btn').classList.toggle('active', currentExecutionMode === 'local');
       document.getElementById('mode-cluster-btn').classList.toggle('active', currentExecutionMode === 'cluster');
       document.getElementById('cluster-panel').style.display = currentExecutionMode === 'cluster' ? 'block' : 'none';
+      if (currentExecutionMode !== 'cluster') {
+        stopClusterAutoRefresh();
+      }
       saveClusterConfig();
     }
 
@@ -2698,13 +2830,13 @@
 
       if (!cfg.username) {
         statusEl.className = 'status-indicator failed';
-        statusEl.innerHTML = '<span>Introdueix el nom d\'usuari</span>';
+        statusEl.innerHTML = '<span>Please enter the cluster username</span>';
         return;
       }
 
       btn.disabled = true;
       statusEl.className = 'status-indicator running';
-      statusEl.innerHTML = '<span class="spinner"></span><span>Connectant al clúster...</span>';
+      statusEl.innerHTML = '<span class="spinner"></span><span>Connecting to cluster...</span>';
 
       try {
         const sshRes = await fetch('/api/cluster/ssh/status', {
@@ -2736,16 +2868,18 @@
 
         if (!nodesRes.ok) {
           const err = await nodesRes.json();
-          throw new Error(err.detail || 'Error consultant Slurm');
+          throw new Error(err.detail || 'Failed to query Slurm');
         }
         const nodesData = await nodesRes.json();
         const envData = envRes.ok ? await envRes.json() : { ready: false };
 
         statusEl.className = 'status-indicator completed';
-        const venvBadge = envData.ready ? 'venv preparat' : 'venv pendent';
-        statusEl.innerHTML = `<span>Connectat (${cfg.username}@${cfg.host}) · ${venvBadge}</span>`;
+        const venvBadge = envData.ready ? 'venv ready' : 'venv pending';
+        statusEl.innerHTML = `<span>Connected (${cfg.username}@${cfg.host}) · ${venvBadge}</span>`;
         renderClusterNodes(nodesData);
+        startClusterAutoRefresh();
       } catch (e) {
+        stopClusterAutoRefresh();
         statusEl.className = 'status-indicator failed';
         statusEl.innerHTML = `<span>Error: ${e.message}</span>`;
       } finally {
@@ -2753,7 +2887,23 @@
       }
     }
 
-    function renderClusterNodes(data) {
+    function renderClusterNodes(data, keepSelection = false) {
+      lastClusterNodesData = data;
+      const nodes = data.nodes || [];
+      const availSet = new Set(nodes.filter(n => n.available).map(n => n.name));
+
+      if (!keepSelection) {
+        // Keep only previously selected nodes that are still available; if none, auto-pick up to max_machines
+        selectedClusterNodes = new Set(Array.from(selectedClusterNodes).filter(n => availSet.has(n)));
+        if (selectedClusterNodes.size === 0) {
+          const maxM = Math.max(1, parseInt(document.getElementById('cluster-max-machines').value, 10) || 5);
+          const preferred = nodes.filter(n => n.fits_request);
+          const fallback = nodes.filter(n => n.available);
+          const pool = preferred.length > 0 ? preferred : fallback;
+          pool.slice(0, maxM).forEach(n => selectedClusterNodes.add(n.name));
+        }
+      }
+
       const container = document.getElementById('cluster-nodes-container');
       const summaryBar = document.getElementById('cluster-summary-bar');
       const ramNote = document.getElementById('cluster-ram-note');
@@ -2763,10 +2913,11 @@
       const s = data.summary || {};
       container.style.display = 'block';
       summaryBar.innerHTML = `
-        <div class="cluster-stat"><strong>${s.available_nodes ?? 0}</strong> / ${s.total_nodes ?? 0} màquines disponibles</div>
-        <div class="cluster-stat" style="border-color:#10b981"><strong>${s.matching_nodes ?? 0}</strong> compatibles (${s.requested_cores}c · ${Math.round((s.effective_ram_mb || 0) / 1024 * 10) / 10} GiB)</div>
-        <div class="cluster-stat"><strong>${s.total_idle_cpus ?? 0}</strong> CPUs lliures</div>
-        <div class="cluster-stat"><strong>${s.alloc_nodes ?? 0}</strong> ocupades</div>
+        <div class="cluster-stat"><strong>${s.available_nodes ?? 0}</strong> / ${s.total_nodes ?? 0} available</div>
+        <div class="cluster-stat" style="border-color:var(--blue);color:#004085"><strong>${selectedClusterNodes.size}</strong> selected</div>
+        <div class="cluster-stat" style="border-color:#10b981"><strong>${s.matching_nodes ?? 0}</strong> matching (${s.requested_cores}c · ${Math.round((s.effective_ram_mb || 0) / 1024 * 10) / 10} GiB)</div>
+        <div class="cluster-stat" style="border-color:#f97316;color:#9a3412"><strong>${s.alloc_nodes ?? 0}</strong> occupied</div>
+        <div class="cluster-stat"><strong>${s.total_idle_cpus ?? 0}</strong> idle CPUs</div>
       `;
 
       if (s.ram_adjustment_note) {
@@ -2776,32 +2927,101 @@
         ramNote.style.display = 'none';
       }
 
-      chips.innerHTML = (data.nodes || []).map(n => {
-        const cls = n.state === 'idle' ? 'idle' : (n.state === 'mix' ? 'mix' : (n.state === 'down' ? 'down' : 'alloc'));
-        const fitMark = n.fits_request ? ' ✓' : '';
-        return `<span class="node-chip ${cls}" title="Estat: ${n.raw_state} | CPUs lliures: ${n.cpus_idle}/${n.cpus_total} | RAM: ${n.memory_mb} MB">${n.name} (${n.cpus_idle}/${n.cpus_total}c · ${n.memory_gb}G)${fitMark}</span>`;
+      // Sort: available/selected first, then occupied, then down
+      const stateOrder = { idle: 0, mix: 1, alloc: 2, down: 3 };
+      const sortedNodes = [...nodes].sort((a, b) => {
+        const oa = stateOrder[a.state] ?? 4;
+        const ob = stateOrder[b.state] ?? 4;
+        if (oa !== ob) return oa - ob;
+        return a.name.localeCompare(b.name);
+      });
+
+      chips.innerHTML = sortedNodes.map(n => {
+        const isSelected = selectedClusterNodes.has(n.name);
+        const baseCls = n.state === 'idle' ? 'idle' : (n.state === 'mix' ? 'mix' : (n.state === 'down' ? 'down' : 'alloc'));
+        const cls = isSelected ? `${baseCls} selected` : baseCls;
+        const badgeTxt = isSelected
+          ? '✓ Selected'
+          : (n.state === 'alloc' ? 'Occupied' : (n.state === 'down' ? 'Down' : (n.fits_request ? 'Free' : 'Partial')));
+        const clickAttr = n.available ? `onclick="toggleClusterNode('${n.name}')"` : '';
+        return `
+          <div class="node-chip ${cls}" ${clickAttr} title="State: ${n.raw_state} | Idle CPUs: ${n.cpus_idle}/${n.cpus_total} | RAM: ${n.memory_mb} MB">
+            <div class="node-chip-header">
+              <span>${n.name}</span>
+              <span class="node-chip-badge">${badgeTxt}</span>
+            </div>
+            <div class="node-chip-meta">${n.cpus_idle}/${n.cpus_total} cores · ${n.memory_gb} GB</div>
+          </div>
+        `;
       }).join('');
 
+      const updatedAt = new Date().toLocaleTimeString();
       if (data.user_jobs && data.user_jobs.length > 0) {
-        jobsInfo.innerHTML = '<strong>Treballs actius a Slurm:</strong> ' + data.user_jobs
-          .map(j => `#${j.job_id} ${j.name} (${j.state}, ${j.nodes}n, ${j.time})`).join(' · ');
+        jobsInfo.innerHTML = '<strong>Active Slurm jobs:</strong> ' + data.user_jobs
+          .map(j => `#${j.job_id} ${j.name} (${j.state}, ${j.nodes}n, ${j.time})`).join(' · ') +
+          ` <span style="float:right">Auto-refresh 10s · updated ${updatedAt}</span>`;
       } else {
-        jobsInfo.textContent = 'Cap treball actiu a Slurm per aquest usuari.';
+        jobsInfo.innerHTML = `No active Slurm jobs for this user. <span style="float:right">Auto-refresh 10s · updated ${updatedAt}</span>`;
       }
+    }
+
+    function toggleClusterNode(name) {
+      if (!lastClusterNodesData) return;
+      if (selectedClusterNodes.has(name)) {
+        selectedClusterNodes.delete(name);
+      } else {
+        selectedClusterNodes.add(name);
+      }
+      if (selectedClusterNodes.size > 0) {
+        document.getElementById('cluster-max-machines').value = selectedClusterNodes.size;
+      }
+      saveClusterConfig();
+      renderClusterNodes(lastClusterNodesData, true);
+    }
+
+    function autoSelectClusterNodes() {
+      if (!lastClusterNodesData) return;
+      selectedClusterNodes.clear();
+      const maxM = Math.max(1, parseInt(document.getElementById('cluster-max-machines').value, 10) || 5);
+      const nodes = lastClusterNodesData.nodes || [];
+      const pool = nodes.filter(n => n.fits_request).length > 0
+        ? nodes.filter(n => n.fits_request)
+        : nodes.filter(n => n.available);
+      pool.slice(0, maxM).forEach(n => selectedClusterNodes.add(n.name));
+      saveClusterConfig();
+      renderClusterNodes(lastClusterNodesData, true);
+    }
+
+    function selectAllAvailableNodes() {
+      if (!lastClusterNodesData) return;
+      selectedClusterNodes.clear();
+      (lastClusterNodesData.nodes || []).filter(n => n.available).forEach(n => selectedClusterNodes.add(n.name));
+      if (selectedClusterNodes.size > 0) {
+        document.getElementById('cluster-max-machines').value = selectedClusterNodes.size;
+      }
+      saveClusterConfig();
+      renderClusterNodes(lastClusterNodesData, true);
+    }
+
+    function clearSelectedNodes() {
+      if (!lastClusterNodesData) return;
+      selectedClusterNodes.clear();
+      saveClusterConfig();
+      renderClusterNodes(lastClusterNodesData, true);
     }
 
     async function bootstrapRemoteVenv() {
       saveClusterConfig();
       const cfg = getClusterConfig();
       if (!cfg.username) {
-        alert("Introdueix el nom d'usuari del clúster primer.");
+        alert('Please enter the cluster username first.');
         return;
       }
       const btn = document.getElementById('cluster-venv-btn');
       const statusEl = document.getElementById('cluster-conn-status');
       btn.disabled = true;
       statusEl.className = 'status-indicator running';
-      statusEl.innerHTML = '<span class="spinner"></span><span>Preparant ~/tensygrid_compss/.venv al clúster (pot trigar 1-2 min el primer cop)...</span>';
+      statusEl.innerHTML = '<span class="spinner"></span><span>Preparing ~/tensygrid_compss/.venv on the cluster (may take 1-2 min on first run)...</span>';
       try {
         const res = await fetch('/api/cluster/env/bootstrap', {
           method: 'POST',
@@ -2809,12 +3029,12 @@
           body: JSON.stringify(cfg),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Error preparant el venv');
+        if (!res.ok) throw new Error(data.detail || 'Failed to prepare remote venv');
         statusEl.className = 'status-indicator completed';
-        statusEl.innerHTML = `<span>Entorn preparat a ${data.remote_venv}</span>`;
+        statusEl.innerHTML = `<span>Remote environment ready at ${data.remote_venv}</span>`;
       } catch (e) {
         statusEl.className = 'status-indicator failed';
-        statusEl.innerHTML = `<span>Error venv: ${e.message}</span>`;
+        statusEl.innerHTML = `<span>venv error: ${e.message}</span>`;
       } finally {
         btn.disabled = false;
       }
@@ -2823,7 +3043,7 @@
     async function openSshSetupModal() {
       saveClusterConfig();
       const cfg = getClusterConfig();
-      document.getElementById('ssh-modal-host').textContent = `${cfg.username || '<usuari>'}@${cfg.host}:${cfg.port}`;
+      document.getElementById('ssh-modal-host').textContent = `${cfg.username || '<username>'}@${cfg.host}:${cfg.port}`;
       document.getElementById('ssh-password-input').value = '';
       document.getElementById('ssh-setup-msg').textContent = '';
       document.getElementById('ssh-pubkey-box').style.display = 'none';
@@ -2843,18 +3063,18 @@
 
       if (!cfg.username) {
         msgEl.style.color = 'var(--red)';
-        msgEl.textContent = "Introdueix primer el nom d'usuari del clúster.";
+        msgEl.textContent = 'Please enter the cluster username first.';
         return;
       }
       if (!password) {
         msgEl.style.color = 'var(--red)';
-        msgEl.textContent = 'Introdueix la contrasenya del clúster (només s\'usa un sol cop).';
+        msgEl.textContent = 'Please enter your cluster password (used once and never stored).';
         return;
       }
 
       btn.disabled = true;
       msgEl.style.color = 'var(--muted)';
-      msgEl.textContent = 'Generant clau Ed25519 i instal·lant-la a ~/.ssh/authorized_keys del clúster...';
+      msgEl.textContent = 'Generating Ed25519 key and installing it into ~/.ssh/authorized_keys...';
 
       try {
         const res = await fetch('/api/cluster/ssh/setup', {
@@ -2868,10 +3088,10 @@
           }),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Error configurant la clau SSH');
+        if (!res.ok) throw new Error(data.detail || 'Failed to configure SSH key');
         document.getElementById('ssh-password-input').value = '';
         msgEl.style.color = 'var(--green)';
-        msgEl.textContent = data.message || 'Clau SSH instal·lada i verificada!';
+        msgEl.textContent = data.message || 'SSH key installed and verified!';
         setTimeout(() => {
           closeSshModal();
           connectAndInspectCluster();
@@ -2890,7 +3110,7 @@
       try {
         const res = await fetch('/api/cluster/ssh/public-key');
         const data = await res.json();
-        pre.textContent = data.public_key || 'No s\'ha pogut generar la clau pública.';
+        pre.textContent = data.public_key || 'Could not generate public key.';
         box.style.display = 'block';
       } catch (e) {
         pre.textContent = 'Error: ' + e.message;
@@ -2902,7 +3122,7 @@
       saveClusterConfig();
       const cfg = getClusterConfig();
       if (!cfg.username) {
-        alert("Introdueix primer el nom d'usuari del clúster.");
+        alert('Please enter the cluster username first.');
         return;
       }
       try {
@@ -2912,11 +3132,11 @@
           body: JSON.stringify(cfg),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Error generant XML');
-        document.getElementById('info-modal-title').textContent = 'COMPSs GOS XML (Opcional si tens COMPSs local)';
+        if (!res.ok) throw new Error(data.detail || 'Failed to generate XML');
+        document.getElementById('info-modal-title').textContent = 'COMPSs GOS XML (Optional for local COMPSs)';
         const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         document.getElementById('info-modal-body').innerHTML = `
-          <p>Aquests fitxers permeten usar <code>runcompss --comm="es.bsc.compss.gos.master.GOSAdaptor"</code> si tens COMPSs 4.0.0 instal·lat localment:</p>
+          <p>Use these configuration files with <code>runcompss --comm="es.bsc.compss.gos.master.GOSAdaptor"</code> if you have COMPSs 4.0.0 installed locally:</p>
           <p><strong>resources.xml</strong></p>
           <pre style="background:#f1f5f9;padding:10px;border-radius:6px;overflow:auto;font-size:11px;max-height:180px">${esc(data.resources_xml)}</pre>
           <p style="margin-top:10px"><strong>project.xml</strong></p>
@@ -2947,7 +3167,7 @@
       try {
         const execCfg = getExecutionPayload();
         if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
-          throw new Error("Introdueix el nom d'usuari del clúster abans d'executar.");
+          throw new Error('Please enter the cluster username before running.');
         }
         const res = await fetch('/api/run-contingency-batch', {
           method: 'POST',
@@ -3178,21 +3398,21 @@
   <div id="ssh-overlay" class="info-overlay" onclick="if(event.target===this)closeSshModal()">
     <div class="info-modal" style="max-width:480px">
       <button class="info-modal-close" onclick="closeSshModal()">&times;</button>
-      <div class="info-modal-title">Configuració automàtica de clau SSH</div>
+      <div class="info-modal-title">Automatic SSH Key Setup</div>
       <div class="info-modal-body">
-        <p>Es generarà una clau <code>Ed25519</code> local i s'instal·larà automàticament a <strong id="ssh-modal-host"></strong>.</p>
-        <p style="font-size:12px;color:var(--muted)">La contrasenya només s'utilitza aquest sol cop per copiar la clau pública i <strong>mai no es guarda</strong>.</p>
+        <p>A local <code>Ed25519</code> key pair will be generated and automatically installed on <strong id="ssh-modal-host"></strong>.</p>
+        <p style="font-size:12px;color:var(--muted)">Your password is used once to copy the public key and is <strong>never stored</strong>.</p>
         <div class="cluster-field" style="margin-top:12px">
-          <label for="ssh-password-input">Contrasenya del clúster</label>
+          <label for="ssh-password-input">Cluster Password</label>
           <input id="ssh-password-input" type="password" placeholder="••••••••" onkeydown="if(event.key==='Enter')submitSshSetup()">
         </div>
         <div id="ssh-setup-msg" style="margin-top:10px;font-size:12px;min-height:18px"></div>
         <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
-          <button id="ssh-setup-submit-btn" class="btn btn-primary" onclick="submitSshSetup()">Generar i autoritzar clau</button>
-          <button class="btn btn-secondary" onclick="revealPublicKey()">Veure clau pública (manual)</button>
+          <button id="ssh-setup-submit-btn" class="btn btn-primary" onclick="submitSshSetup()">Generate &amp; Authorize Key</button>
+          <button class="btn btn-secondary" onclick="revealPublicKey()">Show Public Key (Manual)</button>
         </div>
         <div id="ssh-pubkey-box" style="display:none;margin-top:12px">
-          <div style="font-size:11px;color:var(--muted);margin-bottom:4px">Si prefereixes copiar-la manualment a <code>~/.ssh/authorized_keys</code> del clúster:</div>
+          <div style="font-size:11px;color:var(--muted);margin-bottom:4px">Or copy manually into <code>~/.ssh/authorized_keys</code> on the cluster:</div>
           <pre id="ssh-pubkey-text" style="background:#f1f5f9;padding:8px;border-radius:6px;font-size:11px;overflow:auto;user-select:all"></pre>
         </div>
       </div>

@@ -121,6 +121,7 @@ class ClusterConfigPayload(BaseModel):
     ram_per_core_gb: int = 4
     ram_gb: int = 16
     exec_time_min: int = 30
+    selected_nodes: list[str] = []
 
 
 class SSHSetupRequest(BaseModel):
@@ -471,7 +472,7 @@ async def cluster_ssh_public_key():
 @app.post("/api/cluster/nodes")
 async def cluster_nodes(cfg: ClusterConfigPayload):
     if not cfg.username:
-        raise HTTPException(status_code=400, detail="Cal indicar el nom d'usuari del clúster.")
+        raise HTTPException(status_code=400, detail="Cluster username is required.")
     try:
         return await asyncio.to_thread(
             inspect_cluster,
@@ -489,7 +490,7 @@ async def cluster_nodes(cfg: ClusterConfigPayload):
 @app.post("/api/cluster/env/status")
 async def cluster_env_status(cfg: ClusterConfigPayload):
     if not cfg.username:
-        raise HTTPException(status_code=400, detail="Cal indicar el nom d'usuari del clúster.")
+        raise HTTPException(status_code=400, detail="Cluster username is required.")
     try:
         return await asyncio.to_thread(check_remote_env, cfg.host, cfg.port, cfg.username)
     except Exception as exc:
@@ -499,7 +500,7 @@ async def cluster_env_status(cfg: ClusterConfigPayload):
 @app.post("/api/cluster/env/bootstrap")
 async def cluster_env_bootstrap(cfg: ClusterConfigPayload):
     if not cfg.username:
-        raise HTTPException(status_code=400, detail="Cal indicar el nom d'usuari del clúster.")
+        raise HTTPException(status_code=400, detail="Cluster username is required.")
     try:
         return await asyncio.to_thread(
             ensure_remote_env,
@@ -517,7 +518,7 @@ async def cluster_env_bootstrap(cfg: ClusterConfigPayload):
 @app.post("/api/cluster/gos-xml")
 async def cluster_gos_xml(cfg: ClusterConfigPayload):
     if not cfg.username:
-        raise HTTPException(status_code=400, detail="Cal indicar el nom d'usuari del clúster.")
+        raise HTTPException(status_code=400, detail="Cluster username is required.")
     safe_ram_mb = 30000 if cfg.ram_gb == 32 else max(1024, cfg.ram_gb * 1024)
     return generate_gos_xml(
         host=cfg.host,
@@ -560,7 +561,7 @@ async def run_simulation(request: RunRequest):
     if request.execution_mode == "cluster":
         if request.cluster is None or not request.cluster.username:
             _current_grid = None
-            raise HTTPException(status_code=400, detail="Cal configurar el nom d'usuari del clúster abans d'executar.")
+            raise HTTPException(status_code=400, detail="Cluster username must be configured before running.")
         cfg = request.cluster
         try:
             job, meta = await asyncio.to_thread(
@@ -580,6 +581,7 @@ async def run_simulation(request: RunRequest):
                 cores_per_node=cfg.cores_per_node,
                 ram_gb=cfg.ram_gb,
                 exec_time_min=cfg.exec_time_min,
+                selected_nodes=cfg.selected_nodes,
             )
             _running_remote_job = job
             return {
@@ -753,7 +755,7 @@ async def run_contingency(request: ContingencyRequest):
     if request.execution_mode == "cluster":
         if request.cluster is None or not request.cluster.username:
             _contingency_info = None
-            raise HTTPException(status_code=400, detail="Cal configurar el nom d'usuari del clúster abans d'executar.")
+            raise HTTPException(status_code=400, detail="Cluster username must be configured before running.")
         cfg = request.cluster
         try:
             job, meta = await asyncio.to_thread(
@@ -779,6 +781,7 @@ async def run_contingency(request: ContingencyRequest):
                 ram_gb=cfg.ram_gb,
                 exec_time_min=cfg.exec_time_min,
                 result_json_name="contingency_result.json",
+                selected_nodes=cfg.selected_nodes[:2] if cfg.selected_nodes else [],
             )
             _contingency_remote_job = job
             return {
@@ -915,7 +918,7 @@ async def run_contingency_batch(request: BatchContingencyRequest):
     if request.execution_mode == "cluster":
         if request.cluster is None or not request.cluster.username:
             _batch_info = None
-            raise HTTPException(status_code=400, detail="Cal configurar el nom d'usuari del clúster abans d'executar.")
+            raise HTTPException(status_code=400, detail="Cluster username must be configured before running.")
         cfg = request.cluster
         try:
             job, meta = await asyncio.to_thread(
@@ -940,6 +943,7 @@ async def run_contingency_batch(request: BatchContingencyRequest):
                 ram_gb=cfg.ram_gb,
                 exec_time_min=cfg.exec_time_min,
                 result_json_name="batch_n1_result.json",
+                selected_nodes=cfg.selected_nodes,
             )
             _batch_remote_job = job
             return {

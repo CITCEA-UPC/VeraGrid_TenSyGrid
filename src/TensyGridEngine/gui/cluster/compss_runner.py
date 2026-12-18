@@ -108,6 +108,7 @@ def submit_compss_job(
     ram_gb: int = 16,
     exec_time_min: int = 30,
     result_json_name: Optional[str] = None,
+    selected_nodes: Optional[list[str]] = None,
 ) -> tuple[RemoteJob, dict[str, Any]]:
     """Bootstrap remote venv/code and submit a PyCOMPSs job via enqueue_compss."""
     env_info = ensure_remote_env(
@@ -117,8 +118,9 @@ def submit_compss_job(
         project_root=project_root,
         grid_filename=grid_filename,
     )
+    clean_selected = [n.strip() for n in (selected_nodes or []) if n and n.strip()]
     num_nodes, safe_ram_mb, ram_note = _select_node_count(
-        max_machines=max_machines,
+        max_machines=len(clean_selected) if clean_selected else max_machines,
         cores_per_node=cores_per_node,
         ram_gb=ram_gb,
         host=host,
@@ -126,6 +128,8 @@ def submit_compss_job(
         username=username,
         partition=partition,
     )
+    if clean_selected:
+        num_nodes = len(clean_selected)
 
     remote_base = env_info["remote_base"]
     remote_venv = env_info["remote_venv"]
@@ -153,6 +157,11 @@ def submit_compss_job(
     if result_json_remote:
         quoted_args = f"{quoted_args} --output-json {shlex.quote(result_json_remote)}"
 
+    nodelist_export = (
+        f"export SBATCH_NODELIST={shlex.quote(','.join(clean_selected))} && "
+        if clean_selected else ""
+    )
+
     # Snapshot existing precomputed files before run so we know which .tensygrid file was created
     submit_cmd = (
         f"mkdir -p {shlex.quote(run_dir)} && "
@@ -162,6 +171,7 @@ def submit_compss_job(
         "export TENSYGRID_USE_COMPSS=1 && "
         "export MPLBACKEND=Agg && "
         "export QT_QPA_PLATFORM=offscreen && "
+        f"{nodelist_export}"
         "enqueue_compss "
         f"--queue={shlex.quote(partition)} "
         f"--job_name={shlex.quote(job_name)} "

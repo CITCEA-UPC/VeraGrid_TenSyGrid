@@ -212,7 +212,7 @@ def check_ssh_status(host: str, port: int, username: str) -> dict:
             "public_key": public_key,
             "connected": False,
             "remote_home": None,
-            "message": "Introdueix el host i el nom d'usuari del clúster.",
+            "message": "Enter the cluster host and username.",
         }
 
     client = None
@@ -226,7 +226,7 @@ def check_ssh_status(host: str, port: int, username: str) -> dict:
             "public_key": public_key,
             "connected": True,
             "remote_home": remote_home,
-            "message": f"Connectat sense contrasenya a {username}@{host}:{port}",
+            "message": f"Connected passwordlessly to {username}@{host}:{port}",
         }
     except paramiko.AuthenticationException:
         return {
@@ -235,7 +235,7 @@ def check_ssh_status(host: str, port: int, username: str) -> dict:
             "public_key": public_key,
             "connected": False,
             "remote_home": None,
-            "message": "La clau SSH encara no està autoritzada al clúster. Fes clic a 'Configurar accés SSH automàtic'.",
+            "message": "SSH key is not authorized on the cluster yet. Click 'Auto-Setup SSH Key'.",
         }
     except Exception as exc:
         return {
@@ -244,7 +244,7 @@ def check_ssh_status(host: str, port: int, username: str) -> dict:
             "public_key": public_key,
             "connected": False,
             "remote_home": None,
-            "message": f"No s'ha pogut connectar a {host}:{port}: {exc}",
+            "message": f"Could not connect to {host}:{port}: {exc}",
         }
     finally:
         if client is not None:
@@ -257,11 +257,11 @@ def check_ssh_status(host: str, port: int, username: str) -> dict:
 def setup_ssh_key(host: str, port: int, username: str, password: str) -> dict:
     """Generate a local Ed25519 key if needed and install it on the cluster using a one-time password."""
     if not password:
-        raise ValueError("Cal introduir la contrasenya del clúster un sol cop per instal·lar la clau SSH.")
+        raise ValueError("Please provide your cluster password once to install the SSH key.")
 
     priv_path, pub_key = get_or_create_local_key()
     if not pub_key:
-        raise RuntimeError(f"No s'ha pogut llegir la clau pública generada a {priv_path}.pub")
+        raise RuntimeError(f"Could not read generated public key at {priv_path}.pub")
 
     client = None
     try:
@@ -280,7 +280,7 @@ def setup_ssh_key(host: str, port: int, username: str, password: str) -> dict:
         )
         rc, _, err = run_remote_command(client, install_cmd, timeout=15)
         if rc != 0:
-            raise RuntimeError(f"Error instal·lant la clau a ~/.ssh/authorized_keys: {err.strip()}")
+            raise RuntimeError(f"Failed to install key into ~/.ssh/authorized_keys: {err.strip()}")
     finally:
         if client is not None:
             try:
@@ -292,8 +292,8 @@ def setup_ssh_key(host: str, port: int, username: str, password: str) -> dict:
     status = check_ssh_status(host=host, port=port, username=username)
     if not status["connected"]:
         raise RuntimeError(
-            "La clau s'ha copiat però la verificació sense contrasenya ha fallat: "
+            "Key was copied but passwordless verification failed: "
             + status["message"]
         )
-    status["message"] = f"Clau SSH configurada i verificada correctament per a {username}@{host}:{port}."
+    status["message"] = f"SSH key configured and verified for {username}@{host}:{port}."
     return status

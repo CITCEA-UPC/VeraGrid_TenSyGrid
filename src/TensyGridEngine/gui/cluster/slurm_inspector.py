@@ -41,7 +41,7 @@ def compute_safe_node_memory_mb(
     if not nodes:
         # Multivac dops-b* safe default when requesting 32 GB without live probe
         if requested_ram_gb == 32:
-            return 30000, "Ajustat automàticament de 32 GB a 30.000 MB per compatibilitat amb nodes dops-b* (30.855 MB reals a Slurm)."
+            return 30000, "Automatically adjusted from 32 GB to 30,000 MB to match dops-b* Slurm node memory (30,855 MB)."
         return requested_mb, None
 
     valid_mems = [n["memory_mb"] for n in nodes if n.get("memory_mb", 0) > 0 and n.get("state") != "down"]
@@ -55,8 +55,8 @@ def compute_safe_node_memory_mb(
     if near_fit and len(near_fit) > len(exact_fit):
         safe_mb = (min(near_fit) // 1000) * 1000  # e.g., 30855 -> 30000
         return safe_mb, (
-            f"Ajustat automàticament de {requested_ram_gb} GB ({requested_mb} MB) a {safe_mb} MB "
-            f"per encaixar amb la memòria real de Slurm dels nodes ({min(near_fit)} MB)."
+            f"Automatically adjusted from {requested_ram_gb} GB ({requested_mb} MB) to {safe_mb} MB "
+            f"to match actual Slurm node memory ({min(near_fit)} MB)."
         )
 
     return requested_mb, None
@@ -84,7 +84,7 @@ def inspect_cluster(
         )
         rc, out, err = run_remote_command(client, cmd, timeout=20)
         if rc != 0 and "===NODES===" not in out:
-            raise RuntimeError(f"Error consultant Slurm: {err.strip() or out.strip()}")
+            raise RuntimeError(f"Failed to query Slurm: {err.strip() or out.strip()}")
 
         section = None
         partitions: list[str] = []
