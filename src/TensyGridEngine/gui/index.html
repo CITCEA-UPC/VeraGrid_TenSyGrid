@@ -954,6 +954,18 @@
       background: rgba(0, 123, 255, 0.1) !important;
       outline: 1.5px solid rgba(0, 123, 255, 0.45);
     }
+    .batch-table-wrap {
+      max-height: 340px;
+      overflow-y: auto;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      resize: vertical;
+      transition: max-height 0.2s ease;
+    }
+    .batch-table-wrap.expanded {
+      max-height: 78vh;
+    }
     #toast-container {
       position: fixed;
       right: 20px;
@@ -1393,42 +1405,107 @@
                 Contingency</button>
               <button id="cancel-contingency-btn" class="btn btn-danger" onclick="cancelContingency()"
                 style="display:none">Stop</button>
-              <button id="run-batch-n1-btn" class="btn btn-secondary" onclick="runBatchContingencies()"
+              <button id="run-batch-n1-btn" class="btn btn-secondary" onclick="runBatchContingencies(false)"
                 title="Run all N-1 contingencies in parallel (distributed with PyCOMPSs in Cluster mode)">Scan All N-1 (COMPSs)</button>
+              <button id="continue-batch-n1-btn" class="btn btn-primary" onclick="runBatchContingencies(true)"
+                style="display:none" title="Continue remaining N-1 contingencies without recomputing completed ones">▶ Continue N-1</button>
               <button id="cancel-batch-n1-btn" class="btn btn-danger" onclick="cancelBatchContingencies()"
-                style="display:none">Stop N-1</button>
+                style="display:none">Pause / Stop N-1</button>
             </div>
             <div id="contingency-status" class="status-indicator idle">
               <span>Ready</span>
             </div>
             <span id="contingency-timer"
               style="display:none;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted);margin-left:10px;white-space:nowrap"></span>
+
+            <!-- Compact synced Cluster Resources strip for Contingencies -->
+            <div id="cont-cluster-strip" style="display:none;margin-top:12px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid var(--border)">
+              <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:12px">
+                <strong style="color:var(--blue)">Cluster (COMPSs):</strong>
+                <label style="display:inline-flex;align-items:center;gap:4px">Nodes
+                  <input id="cont-max-machines" type="number" min="1" max="64" value="5" style="width:54px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px" oninput="syncFromContClusterStrip()">
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:4px">Cores/node
+                  <input id="cont-cores" type="number" min="1" max="128" value="4" style="width:54px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px" oninput="syncFromContClusterStrip()">
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:4px">RAM (GB)
+                  <input id="cont-ram" type="number" min="2" max="512" value="12" style="width:58px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px" oninput="syncFromContClusterStrip()">
+                </label>
+                <span id="cont-cluster-total" style="font-weight:600;color:#004085"></span>
+                <span id="cont-cluster-active" style="color:var(--green);font-weight:600"></span>
+                <button class="btn btn-secondary" style="margin-left:auto;padding:3px 9px;font-size:11px" onclick="toggleContNodePicker()">Select Nodes</button>
+              </div>
+              <div id="cont-node-picker" style="display:none;margin-top:8px;flex-wrap:wrap;gap:6px"></div>
+            </div>
           </div>
         </div>
 
-        <!-- Batch N-1 Results card (Live Streaming + Prioritize + Inspect) -->
-        <div id="batch-n1-card" class="card" style="display:none">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+        <!-- Results: Base Case vs After Contingency (compact, always above N-1 table) -->
+        <div id="contingency-before-panel" style="display:none">
+          <div class="grid-2" style="gap:14px">
+
+            <!-- Base Case card -->
+            <div class="card" style="padding:14px 16px;margin-bottom:14px">
+              <div class="card-title" style="margin-bottom:8px">Base Case
+                <span id="before-grid-label"
+                  style="font-size:11px;font-weight:400;color:var(--muted);margin-left:6px"></span>
+              </div>
+              <div id="before-status"></div>
+              <div style="margin-top:10px">
+                <div
+                  style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">
+                  Eigenvalues</div>
+                <canvas id="eig-canvas-before" style="height:250px"></canvas>
+              </div>
+            </div>
+
+            <!-- After Contingency card -->
+            <div class="card" id="after-contingency-card" style="display:none;padding:14px 16px;margin-bottom:14px">
+              <div class="card-title" style="margin-bottom:8px">After Contingency
+                <span id="after-element-label"
+                  style="font-size:11px;font-weight:400;color:var(--muted);margin-left:6px"></span>
+              </div>
+              <div id="after-status"></div>
+              <div style="margin-top:10px">
+                <div
+                  style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">
+                  Eigenvalues</div>
+                <canvas id="eig-canvas-after" style="height:250px"></canvas>
+              </div>
+            </div>
+
+          </div>
+
+          <div class="card" id="contingency-recommendations-card" style="display:none;padding:14px 16px;margin-bottom:14px">
+            <div class="card-title" style="margin-bottom:6px">Recommendations</div>
+            <div id="contingency-recommendations"></div>
+          </div>
+        </div>
+
+        <!-- Batch N-1 Results card (Live Streaming + Prioritize + Inspect, compact scrollable table) -->
+        <div id="batch-n1-card" class="card" style="display:none;padding:14px 16px">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
             <div class="card-title" style="margin-bottom:0">N-1 Live Contingency Scan <span id="batch-n1-meta" style="font-size:11px;font-weight:400;color:var(--muted);margin-left:8px"></span></div>
             <div style="display:inline-flex;gap:6px;flex-wrap:wrap">
-              <button class="btn btn-secondary batch-filter-btn" data-filter="all" style="padding:4px 10px;font-size:11px" onclick="setBatchFilter('all')">All</button>
-              <button class="btn btn-secondary batch-filter-btn" data-filter="unstable" style="padding:4px 10px;font-size:11px" onclick="setBatchFilter('unstable')">Unstable</button>
-              <button class="btn btn-secondary batch-filter-btn" data-filter="generator" style="padding:4px 10px;font-size:11px" onclick="setBatchFilter('generator')">Generators</button>
-              <button class="btn btn-secondary batch-filter-btn" data-filter="line" style="padding:4px 10px;font-size:11px" onclick="setBatchFilter('line')">Lines</button>
-              <button class="btn btn-secondary batch-filter-btn" data-filter="transformer" style="padding:4px 10px;font-size:11px" onclick="setBatchFilter('transformer')">Transformers</button>
+              <button class="btn btn-secondary batch-filter-btn" data-filter="all" style="padding:3px 9px;font-size:11px" onclick="setBatchFilter('all')">All</button>
+              <button class="btn btn-secondary batch-filter-btn" data-filter="unstable" style="padding:3px 9px;font-size:11px" onclick="setBatchFilter('unstable')">Unstable</button>
+              <button class="btn btn-secondary batch-filter-btn" data-filter="generator" style="padding:3px 9px;font-size:11px" onclick="setBatchFilter('generator')">Generators</button>
+              <button class="btn btn-secondary batch-filter-btn" data-filter="line" style="padding:3px 9px;font-size:11px" onclick="setBatchFilter('line')">Lines</button>
+              <button class="btn btn-secondary batch-filter-btn" data-filter="transformer" style="padding:3px 9px;font-size:11px" onclick="setBatchFilter('transformer')">Transformers</button>
+              <button id="batch-expand-btn" class="btn btn-secondary" style="padding:3px 9px;font-size:13px;line-height:1" onclick="toggleBatchTableExpand()" title="Expand / Collapse N-1 table">⤢</button>
             </div>
           </div>
-          <div class="stacked-progress" title="Progress breakdown: Unstable (red), Marginal (yellow), Stable (green), Error (gray), Running (blue)">
+          <div class="stacked-progress" style="margin-bottom:8px" title="Progress breakdown: Unstable (red), Marginal (yellow), Stable (green), Error (gray), Running (blue)">
             <div id="batch-seg-unstable" class="stacked-seg" style="width:0%;background:var(--red)"></div>
             <div id="batch-seg-marginal" class="stacked-seg" style="width:0%;background:#eab308"></div>
             <div id="batch-seg-stable" class="stacked-seg" style="width:0%;background:var(--green)"></div>
             <div id="batch-seg-error" class="stacked-seg" style="width:0%;background:#94a3b8"></div>
             <div id="batch-seg-running" class="stacked-seg" style="width:0%;background:var(--blue);opacity:0.55"></div>
           </div>
-          <div id="batch-n1-summary" class="cluster-summary-bar" style="margin-top:0;margin-bottom:12px"></div>
-          <div style="overflow-x:auto">
-            <table>
-              <thead>
+          <div id="batch-n1-summary" class="cluster-summary-bar" style="margin-top:0;margin-bottom:10px;padding:8px 10px"></div>
+          <div id="batch-table-wrap" class="batch-table-wrap">
+            <table style="margin:0">
+              <thead style="position:sticky;top:0;background:#f8fafc;z-index:2;box-shadow:0 1px 0 var(--border)">
                 <tr>
                   <th>Status</th>
                   <th>Type</th>
@@ -1442,48 +1519,6 @@
               </thead>
               <tbody id="batch-n1-body"></tbody>
             </table>
-          </div>
-        </div>
-
-        <!-- Results: shown after tab opens with precomputed data -->
-        <div id="contingency-before-panel" style="display:none">
-          <div class="grid-2">
-
-            <!-- Base Case card -->
-            <div class="card">
-              <div class="card-title">Base Case
-                <span id="before-grid-label"
-                  style="font-size:11px;font-weight:400;color:var(--muted);margin-left:6px"></span>
-              </div>
-              <div id="before-status"></div>
-              <div style="margin-top:16px">
-                <div
-                  style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px">
-                  Eigenvalues</div>
-                <canvas id="eig-canvas-before" style="height:280px"></canvas>
-              </div>
-            </div>
-
-            <!-- After Contingency card -->
-            <div class="card" id="after-contingency-card" style="display:none">
-              <div class="card-title">After Contingency
-                <span id="after-element-label"
-                  style="font-size:11px;font-weight:400;color:var(--muted);margin-left:6px"></span>
-              </div>
-              <div id="after-status"></div>
-              <div style="margin-top:16px">
-                <div
-                  style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px">
-                  Eigenvalues</div>
-                <canvas id="eig-canvas-after" style="height:280px"></canvas>
-              </div>
-            </div>
-
-          </div>
-
-          <div class="card" id="contingency-recommendations-card" style="display:none">
-            <div class="card-title">Recommendations</div>
-            <div id="contingency-recommendations"></div>
           </div>
         </div>
 
@@ -2761,40 +2796,45 @@
       const unstableCount = _countUnstableModes(data);
       const criticalCount = (data.critical_modes || []).filter(m => m.critical).length;
       const marginLabel = isEmtStudy(data.study) ? 'Margin (1/s)' : 'Margin';
+      const marginVal = (data.margin !== null && data.margin !== undefined && Number.isFinite(data.margin))
+        ? data.margin.toExponential(2)
+        : '—';
       const zeroWarning = data.has_zero_eigenvalue ? `
-    <div style="padding:10px;background:rgba(245,158,11,0.1);border-radius:6px;border-left:4px solid #f59e0b;margin-bottom:12px;font-size:12px">
+    <div style="padding:6px 10px;background:rgba(245,158,11,0.1);border-radius:6px;border-left:3px solid #f59e0b;margin-top:8px;font-size:11px">
       <strong style="color:#f59e0b">⚠ Zero eigenvalue:</strong>
-      the equilibrium is non-hyperbolic and Hartman's theorem may not apply.
+      equilibrium is non-hyperbolic; Hartman's theorem may not apply.
     </div>` : '';
 
       return `
-    <div class="semaphore" style="margin-bottom:16px">
-      <div class="semaphore-light green ${data.status === 'STABLE' ? 'active' : ''}"></div>
-      <div class="semaphore-light yellow ${data.status === 'MARGINAL' ? 'active' : ''}"></div>
-      <div class="semaphore-light red ${data.status === 'UNSTABLE' ? 'active' : ''}"></div>
-    </div>
-    <div style="text-align:center;margin-bottom:16px">
-      <span class="badge ${statusBadge}" style="font-size:14px;padding:6px 16px">${data.status}</span>
+    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+      <div style="display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;flex:1;min-width:220px;padding:12px 16px;background:#f8fafc;border:1px solid var(--border);border-radius:10px">
+        <div class="semaphore" style="margin:0;padding:0;gap:18px;background:transparent;border:none;box-shadow:none">
+          <div class="semaphore-light green ${data.status === 'STABLE' ? 'active' : ''}" style="width:64px;height:64px"></div>
+          <div class="semaphore-light yellow ${data.status === 'MARGINAL' ? 'active' : ''}" style="width:64px;height:64px"></div>
+          <div class="semaphore-light red ${data.status === 'UNSTABLE' ? 'active' : ''}" style="width:64px;height:64px"></div>
+        </div>
+        <span class="badge ${statusBadge}" style="font-size:14px;padding:5px 20px">${data.status}</span>
+      </div>
+      <div style="flex:0 0 185px;display:flex;flex-direction:column;justify-content:space-between;gap:5px">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 10px;background:#f8fafc;border-radius:6px;border:1px solid var(--border);font-size:12px">
+          <span style="color:var(--muted);font-weight:600">${marginLabel}</span>
+          <strong style="color:${statusColor};font-size:14px;font-variant-numeric:tabular-nums">${marginVal}</strong>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 10px;background:#f8fafc;border-radius:6px;border:1px solid var(--border);font-size:12px">
+          <span style="color:var(--muted);font-weight:600">Eigenvalues</span>
+          <strong style="font-size:14px;font-variant-numeric:tabular-nums">${data.n_eigenvalues}</strong>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 10px;background:#f8fafc;border-radius:6px;border:1px solid var(--border);font-size:12px">
+          <span style="color:var(--muted);font-weight:600">Unstable</span>
+          <strong style="color:${unstableCount > 0 ? '#ef4444' : '#10b981'};font-size:14px;font-variant-numeric:tabular-nums">${unstableCount}</strong>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 10px;background:#f8fafc;border-radius:6px;border:1px solid var(--border);font-size:12px">
+          <span style="color:var(--muted);font-weight:600">Critical</span>
+          <strong style="color:${criticalCount > 0 ? '#f59e0b' : '#10b981'};font-size:14px;font-variant-numeric:tabular-nums">${criticalCount}</strong>
+        </div>
+      </div>
     </div>
     ${zeroWarning}
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-      <div class="metric">
-        <div class="metric-value" style="color:${statusColor};font-size:22px">${data.margin.toExponential(2)}</div>
-        <div class="metric-label">${marginLabel}</div>
-      </div>
-      <div class="metric">
-        <div class="metric-value" style="font-size:22px">${data.n_eigenvalues}</div>
-        <div class="metric-label">Eigenvalues</div>
-      </div>
-      <div class="metric">
-        <div class="metric-value" style="color:${unstableCount > 0 ? '#ef4444' : '#10b981'};font-size:22px">${unstableCount}</div>
-        <div class="metric-label">Unstable</div>
-      </div>
-      <div class="metric">
-        <div class="metric-value" style="color:${criticalCount > 0 ? '#f59e0b' : '#10b981'};font-size:22px">${criticalCount}</div>
-        <div class="metric-label">Critical</div>
-      </div>
-    </div>
   `;
     }
 
@@ -2990,7 +3030,87 @@
       }, durationMs);
     }
 
+    function updateContClusterStrip(activeNodelist = '') {
+      const strip = document.getElementById('cont-cluster-strip');
+      if (!strip) return;
+      if (currentExecutionMode !== 'cluster') {
+        strip.style.display = 'none';
+        return;
+      }
+      strip.style.display = 'block';
+      const cfg = getClusterConfig();
+      const mEl = document.getElementById('cont-max-machines');
+      const cEl = document.getElementById('cont-cores');
+      const rEl = document.getElementById('cont-ram');
+      if (mEl && document.activeElement !== mEl) mEl.value = selectedClusterNodes.size || cfg.max_machines;
+      if (cEl && document.activeElement !== cEl) cEl.value = cfg.cores_per_node;
+      if (rEl && document.activeElement !== rEl) rEl.value = cfg.ram_gb;
+
+      const nCount = selectedClusterNodes.size || cfg.max_machines;
+      const totalEl = document.getElementById('cont-cluster-total');
+      if (totalEl) {
+        const pinned = selectedClusterNodes.size > 0
+          ? ` [${Array.from(selectedClusterNodes).join(', ')}]`
+          : ' (Slurm auto)';
+        totalEl.textContent = `${nCount}n × ${cfg.cores_per_node}c = ${nCount * cfg.cores_per_node} cores · ${nCount * cfg.ram_gb} GB${pinned}`;
+      }
+      const actEl = document.getElementById('cont-cluster-active');
+      if (actEl && activeNodelist) {
+        actEl.textContent = `Running on: ${activeNodelist}`;
+      }
+
+      const picker = document.getElementById('cont-node-picker');
+      if (picker && picker.style.display !== 'none' && lastClusterNodesData) {
+        renderContNodePicker();
+      }
+    }
+
+    function syncFromContClusterStrip() {
+      const mVal = Math.max(1, parseInt(document.getElementById('cont-max-machines')?.value, 10) || 5);
+      const cVal = Math.max(1, parseInt(document.getElementById('cont-cores')?.value, 10) || 4);
+      const rVal = Math.max(2, parseInt(document.getElementById('cont-ram')?.value, 10) || 12);
+      document.getElementById('cluster-max-machines').value = mVal;
+      document.getElementById('cluster-cores').value = cVal;
+      document.getElementById('cluster-ram').value = rVal;
+      saveClusterConfig();
+    }
+
+    function toggleContNodePicker() {
+      const picker = document.getElementById('cont-node-picker');
+      if (!picker) return;
+      const show = picker.style.display === 'none';
+      picker.style.display = show ? 'flex' : 'none';
+      if (show) {
+        if (!lastClusterNodesData) {
+          connectAndInspectCluster().then(() => renderContNodePicker());
+        } else {
+          renderContNodePicker();
+        }
+      }
+    }
+
+    function renderContNodePicker() {
+      const picker = document.getElementById('cont-node-picker');
+      if (!picker || !lastClusterNodesData) return;
+      const excludedSet = new Set(lastClusterNodesData.excluded_nodes || []);
+      const avail = (lastClusterNodesData.nodes || []).filter(n => n.available && !excludedSet.has(n.name));
+      if (avail.length === 0) {
+        picker.innerHTML = '<span style="font-size:11px;color:var(--muted)">No idle/mix nodes reported yet.</span>';
+        return;
+      }
+      picker.innerHTML = avail.map(n => {
+        const sel = selectedClusterNodes.has(n.name);
+        const bg = sel ? 'rgba(0,123,255,0.16)' : '#fff';
+        const bd = sel ? 'var(--blue)' : '#10b981';
+        const col = sel ? '#004085' : '#065f46';
+        return `<button type="button" onclick="toggleClusterNode('${n.name}'); renderContNodePicker();" style="padding:3px 8px;border-radius:999px;border:1.5px solid ${bd};background:${bg};color:${col};font-size:11px;font-weight:600;cursor:pointer">${sel ? '✓ ' : ''}${n.name} (${n.cpus_idle}c·${n.memory_gb}G)</button>`;
+      }).join('') + (selectedClusterNodes.size > 0
+        ? `<button type="button" onclick="clearSelectedNodes(); renderContNodePicker();" style="padding:3px 8px;border-radius:999px;border:1px solid var(--border);background:#f1f5f9;color:var(--muted);font-size:11px;cursor:pointer">Clear (auto)</button>`
+        : '');
+    }
+
     function updateHeaderEnvPill() {
+      updateContClusterStrip();
       const pill = document.getElementById('header-env-pill');
       const lbl = document.getElementById('header-env-label');
       if (!pill || !lbl) return;
@@ -3429,20 +3549,26 @@
           const kindLabel = r.kind === 'contingency_batch' ? 'N-1 Scan' : (r.kind === 'contingency' ? 'Contingency' : 'Analysis');
           const dlBadge = r.already_downloaded ? '<span style="font-size:11px;color:var(--green);margin-left:6px">✓ Downloaded</span>' : (r.tensygrid_name || r.has_batch_json ? '<span style="font-size:11px;color:#d97706;margin-left:6px">Pending download</span>' : '');
           let actionBtns = '';
+          let rowClick = '';
           if (isActive) {
-            actionBtns += `<button class="btn btn-primary" style="padding:4px 10px;font-size:12px" onclick="resumeClusterRun('${r.run_id}')">Resume</button>`;
+            rowClick = `onclick="resumeClusterRun('${r.run_id}')"`;
+            actionBtns += `<button class="btn btn-primary" style="padding:4px 10px;font-size:12px" onclick="event.stopPropagation(); resumeClusterRun('${r.run_id}')">Resume</button>`;
           } else if (r.tensygrid_name) {
-            actionBtns += `<button class="btn btn-secondary" style="padding:4px 10px;font-size:12px" onclick="loadClusterRun('${r.run_id}')">${r.already_downloaded ? 'Open' : 'Download & Open'}</button>`;
+            rowClick = `onclick="loadClusterRun('${r.run_id}')"`;
+            actionBtns += `<button class="btn btn-secondary" style="padding:4px 10px;font-size:12px" onclick="event.stopPropagation(); loadClusterRun('${r.run_id}')">${r.already_downloaded ? 'Open' : 'Download & Open'}</button>`;
           } else if (r.has_batch_json) {
-            actionBtns += `<button class="btn btn-secondary" style="padding:4px 10px;font-size:12px" onclick="loadClusterRun('${r.run_id}')">Load N-1 Table</button>`;
+            rowClick = `onclick="loadClusterRun('${r.run_id}')"`;
+            actionBtns += `<button class="btn btn-secondary" style="padding:4px 10px;font-size:12px" onclick="event.stopPropagation(); loadClusterRun('${r.run_id}')">Load N-1 Table</button>`;
           }
-          actionBtns += `<button class="btn btn-danger" style="padding:4px 10px;font-size:12px;margin-left:6px" onclick="deleteClusterRun('${r.run_id}')">Delete</button>`;
+          actionBtns += `<button class="btn btn-danger" style="padding:4px 10px;font-size:12px;margin-left:6px" onclick="event.stopPropagation(); deleteClusterRun('${r.run_id}')">Delete</button>`;
           return `
-            <div class="result-item" style="cursor:default">
+            <div class="result-item" ${rowClick} style="cursor:${rowClick ? 'pointer' : 'default'}">
               <div class="result-info">
-                <div class="result-name">
-                  <strong style="color:${badgeColor}">${stateLabel}</strong> · ${kindLabel} — ${r.grid_filename || r.run_id}
-                  <span style="font-size:11px;color:var(--muted);margin-left:6px">[${r.study_type}${r.job_id ? ' · #' + r.job_id : ''}]</span>${dlBadge}
+                <div class="result-name" style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
+                  <strong style="color:${badgeColor}">${stateLabel}</strong>
+                  ${studyBadge(r.study_type)}
+                  <span>${kindLabel} — ${r.grid_filename || r.run_id}</span>
+                  ${r.job_id ? `<span style="font-size:11px;color:var(--muted)">#${r.job_id}</span>` : ''}${dlBadge}
                 </div>
                 <div class="result-meta">${r.run_id} · ${when}</div>
               </div>
@@ -3726,6 +3852,19 @@
       runBatchContingencies();
     }
 
+    function toggleBatchTableExpand() {
+      const wrap = document.getElementById('batch-table-wrap');
+      const btn = document.getElementById('batch-expand-btn');
+      if (!wrap || !btn) return;
+      const expanded = wrap.classList.toggle('expanded');
+      wrap.style.height = '';
+      btn.textContent = expanded ? '⤡' : '⤢';
+      btn.title = expanded ? 'Collapse N-1 table' : 'Expand N-1 table';
+      if (expanded) {
+        document.getElementById('batch-n1-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+
     function setBatchFilter(filter) {
       currentBatchFilter = filter;
       document.querySelectorAll('.batch-filter-btn').forEach(b => {
@@ -3779,19 +3918,21 @@
       }
     }
 
-    async function runBatchContingencies() {
+    async function runBatchContingencies(resumePrevious = false) {
       if (!currentData) {
-        alert('No baseline data available');
+        showToast('No baseline data available', 'warn');
         return;
       }
       const btn = document.getElementById('run-batch-n1-btn');
+      const contBtn = document.getElementById('continue-batch-n1-btn');
       const cancelBtn = document.getElementById('cancel-batch-n1-btn');
       const statusEl = document.getElementById('contingency-status');
 
       btn.disabled = true;
+      if (contBtn) contBtn.style.display = 'none';
       cancelBtn.style.display = 'inline-flex';
       statusEl.className = 'status-indicator running';
-      statusEl.innerHTML = '<span class="spinner"></span><span>Starting parallel N-1 scan...</span>';
+      statusEl.innerHTML = `<span class="spinner"></span><span>${resumePrevious ? 'Continuing remaining N-1 contingencies' : 'Starting parallel N-1 scan'}...</span>`;
       startContingencyTimer();
 
       try {
@@ -3806,6 +3947,7 @@
             grid_filename: currentData.grid_name,
             study_type: currentData.study || 'RMS',
             types: ['generator', 'line', 'transformer'],
+            resume_previous: Boolean(resumePrevious),
             ...execCfg,
           }),
         });
@@ -3813,6 +3955,7 @@
           const err = await res.json();
           throw new Error(err.detail || 'Failed to start N-1 scan');
         }
+        showToast(resumePrevious ? 'Continuing N-1 scan (skipping completed cases)' : 'Started N-1 contingency scan', 'success');
         pollBatchContingencyStatus();
       } catch (e) {
         stopContingencyTimer();
@@ -3820,6 +3963,8 @@
         statusEl.innerHTML = '<span>Failed: ' + e.message + '</span>';
         btn.disabled = false;
         cancelBtn.style.display = 'none';
+        if (resumePrevious && contBtn) contBtn.style.display = 'inline-flex';
+        showToast(e.message, 'error');
       }
     }
 
@@ -3831,9 +3976,12 @@
       }
       document.getElementById('run-batch-n1-btn').disabled = false;
       document.getElementById('cancel-batch-n1-btn').style.display = 'none';
+      const contBtn = document.getElementById('continue-batch-n1-btn');
+      if (contBtn) contBtn.style.display = 'inline-flex';
       const statusEl = document.getElementById('contingency-status');
       statusEl.className = 'status-indicator idle';
-      statusEl.innerHTML = '<span>N-1 scan cancelled</span>';
+      statusEl.innerHTML = '<span>N-1 scan paused — completed results kept (click ▶ Continue N-1 to resume)</span>';
+      showToast('N-1 scan paused — completed cases preserved', 'warn');
       stopContingencyTimer();
     }
 
@@ -3854,6 +4002,7 @@
             ? `${st.progress.completed_count}/${st.progress.total_contingencies} done`
             : 'loading grid & building N-1 queue';
           if (st.mode === 'cluster') {
+            if (st.nodelist) updateContClusterStrip(st.nodelist);
             const retrySuffix = st.retry_reason ? ` · ${st.retry_reason}` : '';
             statusEl.innerHTML = `<span class="spinner"></span><span>N-1 COMPSs Job ${st.job_id || ''} — ${st.slurm_state || 'RUNNING'} (${progTxt}, ${st.nodes || '?'} nodes)${retrySuffix}</span>`;
             setTimeout(pollBatchContingencyStatus, 2500);

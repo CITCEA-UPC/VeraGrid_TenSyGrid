@@ -243,6 +243,7 @@ def submit_compss_job(
     max_retries: int = 2,
     retry_reason: Optional[str] = None,
     notify_email: str = "",
+    reuse_run_dir: Optional[str] = None,
 ) -> tuple[RemoteJob, dict[str, Any]]:
     """Bootstrap remote venv/code and submit a PyCOMPSs job via enqueue_compss."""
     env_info = ensure_remote_env(
@@ -277,7 +278,7 @@ def submit_compss_job(
     remote_venv = env_info["remote_venv"]
     remote_app = env_info["remote_app"]
     stamp = f"{kind}_{int(time.time())}_a{attempt}"
-    run_dir = f"{remote_base}/runs/{stamp}"
+    run_dir = reuse_run_dir if reuse_run_dir else f"{remote_base}/runs/{stamp}"
     remote_script = f"{remote_app}/src/TensyGridEngine/{script_rel_path}"
     result_json_remote = f"{run_dir}/{result_json_name}" if result_json_name else None
 
@@ -568,7 +569,12 @@ def poll_compss_job(
                     (
                         f"OUT_FILE=$(ls -t {shlex.quote(job.run_dir)}/*{shlex.quote(job.job_id)}*.out "
                         f"{shlex.quote(job.run_dir)}/sbatch-*.out {shlex.quote(job.run_dir)}/compss-*.out 2>/dev/null | head -n 1); "
-                        "[ -n \"$OUT_FILE\" ] && tail -n 35 \"$OUT_FILE\" 2>/dev/null || true"
+                        f"ERR_FILE=$(ls -t {shlex.quote(job.run_dir)}/*{shlex.quote(job.job_id)}*.err "
+                        f"{shlex.quote(job.run_dir)}/sbatch-*.err {shlex.quote(job.run_dir)}/compss-*.err 2>/dev/null | head -n 1); "
+                        f"STAT=$(sstat -n -P -j {shlex.quote(job.job_id)}.batch --format=MaxRSS,AveCPU 2>/dev/null | head -n 1 || true); "
+                        f"echo \"[Slurm #{job.job_id} | node={nodelist or '?'} | elapsed={elapsed or '?'} | MaxRSS/AveCPU=${{STAT:-collecting}}]\"; "
+                        "[ -n \"$OUT_FILE\" ] && [ -s \"$OUT_FILE\" ] && tail -n 35 \"$OUT_FILE\" 2>/dev/null || echo '(waiting for stdout flush...)'; "
+                        "[ -n \"$ERR_FILE\" ] && [ -s \"$ERR_FILE\" ] && { echo '--- stderr ---'; tail -n 15 \"$ERR_FILE\" 2>/dev/null; } || true"
                     ),
                     timeout=10,
                 )
@@ -883,11 +889,12 @@ def submit_sbatch_job(
         f"export PYTHONPATH={shlex.quote(py_path)}\n"
         f"export TENSYGRID_PROJECT_ROOT={shlex.quote(remote_app)}\n"
         "export TENSYGRID_USE_COMPSS=0\n"
+        "export PYTHONUNBUFFERED=1\n"
         "export MPLBACKEND=Agg\n"
         "export QT_QPA_PLATFORM=offscreen\n"
         f"export OMP_NUM_THREADS={int(chosen_cores)}\n"
         f"export OPENBLAS_NUM_THREADS={int(chosen_cores)}\n"
-        f"exec {shlex.quote(python_bin)} {shlex.quote(remote_script)} {quoted_args}\n"
+        f"exec {shlex.quote(python_bin)} -u {shlex.quote(remote_script)} {quoted_args}\n"
     )
     sbatch_path = f"{run_dir}/run.sbatch"
 

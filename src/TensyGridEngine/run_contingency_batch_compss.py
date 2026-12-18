@@ -416,6 +416,39 @@ def main() -> None:
     pending = list(all_items)
     completed: list[dict[str, Any]] = []
 
+    # Resume support: if partial/<element_id>.json already exists in prog_dir (same grid & study),
+    # preload those completed results and skip them so stopped scans continue where they left off!
+    already_done_ids: set[str] = set()
+    for pfile in sorted(partial_dir.glob("*.json")):
+        try:
+            d = json.loads(pfile.read_text(encoding="utf-8"))
+            if d.get("grid_name") != args.grid or d.get("study") != args.study:
+                continue
+            eid = d.get("element_id")
+            if not eid or eid in already_done_ids:
+                continue
+            already_done_ids.add(eid)
+            cm = d.get("critical_modes") or []
+            worst_damping = min((m["damping"] for m in cm if "damping" in m), default=None)
+            completed.append({
+                "contingency_type": d.get("contingency_type", ""),
+                "element_id": eid,
+                "element_name": d.get("element_name", eid),
+                "status": d.get("status", "STABLE"),
+                "stable": bool(d.get("stable", False)),
+                "margin": d.get("margin"),
+                "worst_damping": worst_damping,
+                "n_eigenvalues": d.get("n_eigenvalues", 0),
+                "elapsed_seconds": d.get("elapsed_seconds"),
+                "worker": d.get("worker", "cached"),
+                "has_detail": True,
+                "error": None,
+            })
+        except Exception:
+            continue
+    if already_done_ids:
+        pending = [it for it in pending if it["element_id"] not in already_done_ids]
+
     # Publish initial full queue immediately (second 0)
     _write_progress(
         progress_file,

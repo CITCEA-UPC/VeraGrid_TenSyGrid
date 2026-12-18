@@ -186,6 +186,7 @@ class BatchContingencyRequest(BaseModel):
     types: list[str] = ["generator", "line", "transformer"]
     execution_mode: str = "local"
     cluster: Optional[ClusterConfigPayload] = None
+    resume_previous: bool = False
 
 
 def _new_log_paths(prefix: str) -> tuple[Path, Path]:
@@ -1212,6 +1213,13 @@ async def run_contingency_batch(request: BatchContingencyRequest):
         cfg = request.cluster
         worker_nodes = max(1, (len(cfg.selected_nodes) or cfg.max_machines) - 1)
         window = max(4, min(24, worker_nodes * max(1, cfg.cores_per_node)))
+        reuse_dir = (
+            _last_batch_remote_job.run_dir
+            if (request.resume_previous and _last_batch_remote_job is not None
+                and _last_batch_remote_job.grid_filename == request.grid_filename
+                and _last_batch_remote_job.study_type == study_type)
+            else None
+        )
         try:
             job, meta = await asyncio.to_thread(
                 submit_compss_job,
@@ -1238,6 +1246,7 @@ async def run_contingency_batch(request: BatchContingencyRequest):
                 result_json_name="batch_n1_result.json",
                 selected_nodes=cfg.selected_nodes,
                 notify_email=cfg.notify_email,
+                reuse_run_dir=reuse_dir,
             )
             _batch_remote_job = job
             _last_batch_remote_job = job
@@ -1254,8 +1263,11 @@ async def run_contingency_batch(request: BatchContingencyRequest):
             raise HTTPException(status_code=500, detail=str(exc))
 
     _remove_logs(_batch_logs)
-    local_dir = Path(tempfile.gettempdir()) / "tensygrid_dashboard" / f"batch_{int(time.time())}"
-    local_dir.mkdir(parents=True, exist_ok=True)
+    if request.resume_previous and _last_batch_local_dir is not None and _last_batch_local_dir.exists():
+        local_dir = _last_batch_local_dir
+    else:
+        local_dir = Path(tempfile.gettempdir()) / "tensygrid_dashboard" / f"batch_{int(time.time())}"
+        local_dir.mkdir(parents=True, exist_ok=True)
     _batch_local_dir = local_dir
     _last_batch_local_dir = local_dir
     _last_batch_remote_job = None
@@ -1421,15 +1433,16 @@ async def get_batch_contingency_detail(element_id: str):
 
 @app.post("/api/cancel-contingency-batch")
 async def cancel_contingency_batch():
-    global _batch_process, _batch_remote_job, _batch_info, _batch_logs
+    global _batch_process, _batch_remote_job, _batch_info, _batch_logs, _last_batch_remote_job
 
     if _batch_remote_job is not None:
         job = _batch_remote_job
         info = _batch_info
+        _last_batch_remote_job = job
         _batch_remote_job = None
         _batch_info = None
         await asyncio.to_thread(cancel_compss_job, job)
-        return {"status": "cancelled", "mode": "cluster", "info": info, "job_id": job.job_id}
+        return {"status": "paused", "mode": "cluster", "info": info, "job_id": job.job_id, "can_resume": True}
 
     if _batch_process is None or _batch_process.poll() is not None:
         raise HTTPException(status_code=404, detail="No batch contingency scan running")
@@ -1445,7 +1458,7 @@ async def cancel_contingency_batch():
     _batch_info = None
     _remove_logs(_batch_logs)
     _batch_logs = None
-    return {"status": "cancelled", "mode": "local", "info": info}
+    return {"status": "paused", "mode": "local", "info": info, "can_resume": True}
 
 
 if __name__ == "__main__":
