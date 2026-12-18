@@ -1114,15 +1114,18 @@
               <option value="EMT_FAST">EMT Floquet (fast · matrix-free Arnoldi)</option>
             </select>
             <button id="run-btn" class="btn btn-primary" onclick="runSimulation()">Run Analysis</button>
+            <button id="run-all-btn" class="btn btn-secondary" onclick="runAllModes()" title="Queue/Run RMS, EMT Floquet, and EMT_FAST for this grid">Run All Modes</button>
             <button id="cancel-btn" class="btn btn-danger" onclick="cancelSimulation()"
               style="display:none">Stop</button>
           </div>
-          <div style="margin-top:16px">
+          <div style="margin-top:16px;display:flex;align-items:center;flex-wrap:wrap;gap:10px">
             <span id="sim-status" class="status-indicator idle">
               <span>Idle</span>
             </span>
             <span id="sim-timer"
-              style="display:none;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted);margin-left:10px;white-space:nowrap"></span>
+              style="display:none;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap"></span>
+            <span id="sim-queue-info" style="display:none;font-size:12px;color:var(--muted)"></span>
+            <button id="clear-queue-btn" class="btn btn-secondary" style="display:none;padding:3px 8px;font-size:11px" onclick="clearRunQueue()">Clear Queue</button>
           </div>
         </div>
       </div>
@@ -1672,15 +1675,6 @@
       const cancelBtn = document.getElementById('cancel-btn');
       const statusEl = document.getElementById('sim-status');
 
-      btn.disabled = true;
-      cancelBtn.style.display = 'inline-flex';
-      statusEl.className = 'status-indicator running';
-      statusEl.innerHTML = `<span class="spinner"></span><span>Running ${studyLabel(studyType)} analysis...</span>`;
-      startSimulationTimer();
-
-      document.getElementById('log-card').style.display = 'block';
-      document.getElementById('log-output').textContent = 'Starting analysis...\n';
-
       try {
         const execCfg = getExecutionPayload();
         if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
@@ -1701,19 +1695,101 @@
           throw new Error(err.detail || 'Failed to start analysis');
         }
         const startInfo = await res.json();
+        if (startInfo.status === 'queued') {
+          updateQueueBanner(startInfo.queue || []);
+          showToast(`Queued ${studyLabel(studyType)} for ${gridFilename} (#${startInfo.queue_length})`, 'info');
+          return;
+        }
+
+        cancelBtn.style.display = 'inline-flex';
+        statusEl.className = 'status-indicator running';
+        statusEl.innerHTML = `<span class="spinner"></span><span>Running ${studyLabel(studyType)} analysis...</span>`;
+        startSimulationTimer();
+        document.getElementById('log-card').style.display = 'block';
+        document.getElementById('log-output').textContent = 'Starting analysis...\n';
+
         if (startInfo.mode === 'cluster') {
           document.getElementById('log-output').textContent =
-            `Submitted to Slurm/COMPSs (Job ID: ${startInfo.job_id}, nodes: ${startInfo.num_nodes}, cores/node: ${startInfo.cores_per_node}, RAM: ${startInfo.node_memory_mb} MB)\n` +
-            (startInfo.ram_adjustment_note ? `RAM note: ${startInfo.ram_adjustment_note}\n` : '');
+            `Submitted to Slurm (Job ID: ${startInfo.job_id}, nodes: ${startInfo.num_nodes}, cores/node: ${startInfo.cores_per_node}, RAM: ${startInfo.node_memory_mb} MB)\n` +
+            (startInfo.ram_adjustment_note ? `${startInfo.ram_adjustment_note}\n` : '');
+          loadClusterRuns();
         }
 
         pollStatus();
       } catch (e) {
-        stopSimulationTimer();
-        statusEl.className = 'status-indicator failed';
-        statusEl.innerHTML = '<span>Failed: ' + e.message + '</span>';
-        btn.disabled = false;
-        cancelBtn.style.display = 'none';
+        showToast(e.message, 'error');
+      }
+    }
+
+    async function runAllModes() {
+      const gridFilename = document.getElementById('grid-select').value;
+      if (!gridFilename) {
+        showToast('Please select a grid first', 'warn');
+        return;
+      }
+      const cancelBtn = document.getElementById('cancel-btn');
+      const statusEl = document.getElementById('sim-status');
+      try {
+        const execCfg = getExecutionPayload();
+        if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
+          throw new Error('Please enter the cluster username before running.');
+        }
+        const res = await fetch('/api/run-all-modes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            grid_filename: gridFilename,
+            study_types: ['RMS', 'EMT', 'EMT_FAST'],
+            ...execCfg,
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || 'Failed to start all modes');
+        }
+        const info = await res.json();
+        cancelBtn.style.display = 'inline-flex';
+        statusEl.className = 'status-indicator running';
+        document.getElementById('log-card').style.display = 'block';
+        startSimulationTimer();
+        if (info.mode === 'cluster') {
+          const jobsTxt = (info.submitted || []).map(s => `${s.study}: #${s.job_id} (${s.cores_per_node}c)`).join(' · ');
+          document.getElementById('log-output').textContent = `Submitted all 3 modes to Slurm: ${jobsTxt}\n`;
+          statusEl.innerHTML = `<span class="spinner"></span><span>Submitted 3 Slurm jobs (${jobsTxt})</span>`;
+          showToast('Submitted RMS, EMT & EMT_FAST to Slurm', 'success');
+          loadClusterRuns();
+        } else {
+          updateQueueBanner(info.queue || []);
+          statusEl.innerHTML = `<span class="spinner"></span><span>Running RMS (EMT &amp; EMT_FAST queued)...</span>`;
+          showToast('Started RMS; EMT & EMT_FAST queued locally', 'success');
+        }
+        pollStatus();
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+    }
+
+    function updateQueueBanner(queue) {
+      const infoEl = document.getElementById('sim-queue-info');
+      const clearBtn = document.getElementById('clear-queue-btn');
+      if (!infoEl || !clearBtn) return;
+      if (queue && queue.length > 0) {
+        infoEl.style.display = 'inline';
+        infoEl.textContent = `Queued (${queue.length}): ` + queue.map(q => `${q.study_type} (${q.grid_filename})`).join(', ');
+        clearBtn.style.display = 'inline-flex';
+      } else {
+        infoEl.style.display = 'none';
+        clearBtn.style.display = 'none';
+      }
+    }
+
+    async function clearRunQueue() {
+      try {
+        await fetch('/api/queue/clear', { method: 'POST' });
+        updateQueueBanner([]);
+        showToast('Run queue cleared', 'warn');
+      } catch (e) {
+        showToast('Error clearing queue: ' + e.message, 'error');
       }
     }
 
@@ -1742,6 +1818,7 @@
       try {
         const res = await fetch('/api/status');
         const status = await res.json();
+        updateQueueBanner(status.queue || []);
 
         if (status.status === 'running') {
           if (status.live_log) {
@@ -1751,15 +1828,27 @@
           }
           if (status.mode === 'cluster') {
             const retrySuffix = status.retry_reason ? ` · ${status.retry_reason}` : '';
-            statusEl.innerHTML = `<span class="spinner"></span><span>Slurm Job ${status.job_id || ''} — ${status.slurm_state || 'RUNNING'} (${status.nodes || '?'} node${status.elapsed ? ', ' + status.elapsed : ''})${retrySuffix}</span>`;
+            statusEl.innerHTML = `<span class="spinner"></span><span>Slurm Job ${status.job_id || ''} (${status.study || ''}) — ${status.slurm_state || 'RUNNING'} (${status.nodes || '?'} node${status.elapsed ? ', ' + status.elapsed : ''})${retrySuffix}</span>`;
+          } else {
+            statusEl.innerHTML = `<span class="spinner"></span><span>Running ${studyLabel(status.study || 'RMS')} — ${status.grid || ''}...</span>`;
           }
           setTimeout(pollStatus, status.mode === 'cluster' ? 2500 : 1000);
         } else if (status.status === 'completed') {
+          await loadResults();
+          if (status.mode === 'cluster') loadClusterRuns();
+          const finishedStudy = status.study || (document.getElementById('study-select')?.value || 'RMS');
+          showToast(`Completed ${studyLabel(finishedStudy)} for ${status.grid || ''}`, 'success');
+
+          if (status.next_started) {
+            statusEl.className = 'status-indicator running';
+            statusEl.innerHTML = `<span class="spinner"></span><span>Starting next queued: ${studyLabel(status.next_started.study)}...</span>`;
+            setTimeout(pollStatus, 1000);
+            return;
+          }
+
           stopSimulationTimer();
           statusEl.className = 'status-indicator completed';
-          const studySelect = document.getElementById('study-select');
-          const studyType = studySelect ? studySelect.value : 'RMS';
-          statusEl.innerHTML = `<span>Completed — ${studyLabel(studyType)}</span>`;
+          statusEl.innerHTML = `<span>Completed — ${studyLabel(finishedStudy)}</span>`;
           btn.disabled = false;
           cancelBtn.style.display = 'none';
 
@@ -1767,10 +1856,8 @@
             logOutput.textContent += '\n' + status.stdout;
           }
 
-          await loadResults();
-
           const gridName = status.grid;
-          const wantedStudy = studyKind(studyType);
+          const wantedStudy = studyKind(finishedStudy);
           const results = await (await fetch('/api/results')).json();
           const latestResult = results.find(r => r.grid_name === gridName && studyKind(r.study) === wantedStudy)
             || results.find(r => r.grid_name === gridName);
@@ -1778,6 +1865,11 @@
             await loadResult(latestResult.filename, null);
           }
         } else if (status.status === 'failed') {
+          if (status.next_started) {
+            showToast(`Study ${status.study || ''} failed; starting next queued...`, 'error');
+            setTimeout(pollStatus, 1000);
+            return;
+          }
           stopSimulationTimer();
           statusEl.className = 'status-indicator failed';
           statusEl.innerHTML = '<span>Failed: ' + (status.stderr || 'Unknown error') + '</span>';

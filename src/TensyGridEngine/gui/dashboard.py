@@ -107,7 +107,9 @@ VENV_PYTHON = _find_venv_python()
 _running_process: Optional[subprocess.Popen] = None
 _running_remote_job: Optional[RemoteJob] = None
 _current_grid: Optional[str] = None
+_current_study: Optional[str] = None
 _running_logs: Optional[tuple[Path, Path]] = None
+_run_queue: list[dict] = []
 
 _contingency_process: Optional[subprocess.Popen] = None
 _contingency_remote_job: Optional[RemoteJob] = None
@@ -157,6 +159,13 @@ class SSHSetupRequest(BaseModel):
 class RunRequest(BaseModel):
     grid_filename: str
     study_type: str = "RMS"
+    execution_mode: str = "local"
+    cluster: Optional[ClusterConfigPayload] = None
+
+
+class RunBatchModesRequest(BaseModel):
+    grid_filename: str
+    study_types: list[str] = ["RMS", "EMT", "EMT_FAST"]
     execution_mode: str = "local"
     cluster: Optional[ClusterConfigPayload] = None
 
@@ -642,15 +651,8 @@ async def cluster_gos_xml(cfg: ClusterConfigPayload):
     )
 
 
-@app.post("/api/run")
-async def run_simulation(request: RunRequest):
-    global _running_process, _running_remote_job, _current_grid, _running_logs
-
-    if (_running_process is not None and _running_process.poll() is None) or _running_remote_job is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Simulation already running for grid: {_current_grid}"
-        )
+async def _start_single_run(request: RunRequest) -> dict:
+    global _running_process, _running_remote_job, _current_grid, _current_study, _running_logs
 
     grid_path = GRIDS_DIR / request.grid_filename
     if not grid_path.exists():
@@ -661,6 +663,7 @@ async def run_simulation(request: RunRequest):
         raise HTTPException(status_code=400, detail=f"Unknown study type: {request.study_type}")
 
     _current_grid = request.grid_filename
+    _current_study = study_type
 
     if study_type in EMT_STUDY_TYPES:
         script_path = EMT_SCRIPT_PATH
@@ -672,11 +675,10 @@ async def run_simulation(request: RunRequest):
     if request.execution_mode == "cluster":
         if request.cluster is None or not request.cluster.username:
             _current_grid = None
+            _current_study = None
             raise HTTPException(status_code=400, detail="Cluster username must be configured before running.")
         cfg = request.cluster
         try:
-            # Single-grid Run Analysis uses direct sbatch on 1 node (no ~50s COMPSs JVM/NIO startup overhead)
-            # and auto-scales cores (4..30) based on grid size and node availability.
             job, meta = await asyncio.to_thread(
                 submit_sbatch_job,
                 kind="simulation",
@@ -702,10 +704,12 @@ async def run_simulation(request: RunRequest):
                 "mode": "cluster",
                 "grid": request.grid_filename,
                 "study": study_type,
+                "queue_length": len(_run_queue),
                 **meta,
             }
         except Exception as exc:
             _current_grid = None
+            _current_study = None
             raise HTTPException(status_code=500, detail=str(exc))
 
     _remove_logs(_running_logs)
@@ -721,12 +725,142 @@ async def run_simulation(request: RunRequest):
         "grid": request.grid_filename,
         "study": study_type,
         "pid": _running_process.pid,
+        "queue_length": len(_run_queue),
     }
+
+
+def _queue_summary() -> list[dict]:
+    return [
+        {
+            "grid_filename": item["request"].grid_filename,
+            "study_type": item["request"].study_type,
+            "execution_mode": item["request"].execution_mode,
+        }
+        for item in _run_queue
+    ]
+
+
+async def _start_next_queued_if_any() -> Optional[dict]:
+    if not _run_queue:
+        return None
+    next_item = _run_queue.pop(0)
+    try:
+        return await _start_single_run(next_item["request"])
+    except Exception:
+        return None
+
+
+@app.post("/api/run")
+async def run_simulation(request: RunRequest):
+    is_busy = (_running_process is not None and _running_process.poll() is None) or _running_remote_job is not None
+    if is_busy:
+        grid_path = GRIDS_DIR / request.grid_filename
+        if not grid_path.exists():
+            raise HTTPException(status_code=404, detail="Grid file not found")
+        study_type = request.study_type.upper()
+        if study_type not in STUDY_TYPES:
+            raise HTTPException(status_code=400, detail=f"Unknown study type: {request.study_type}")
+        req_copy = RunRequest(
+            grid_filename=request.grid_filename,
+            study_type=study_type,
+            execution_mode=request.execution_mode,
+            cluster=request.cluster,
+        )
+        _run_queue.append({"request": req_copy})
+        return {
+            "status": "queued",
+            "mode": request.execution_mode,
+            "grid": request.grid_filename,
+            "study": study_type,
+            "queue_length": len(_run_queue),
+            "queue": _queue_summary(),
+        }
+    return await _start_single_run(request)
+
+
+@app.post("/api/run-all-modes")
+async def run_all_modes(request: RunBatchModesRequest):
+    global _running_remote_job, _current_grid, _current_study
+    grid_path = GRIDS_DIR / request.grid_filename
+    if not grid_path.exists():
+        raise HTTPException(status_code=404, detail="Grid file not found")
+    valid_studies = [s.upper() for s in request.study_types if s.upper() in STUDY_TYPES]
+    if not valid_studies:
+        raise HTTPException(status_code=400, detail="No valid study types provided")
+
+    # In cluster mode, submit all studies directly to Slurm so Slurm runs/queues them independently!
+    if request.execution_mode == "cluster":
+        if request.cluster is None or not request.cluster.username:
+            raise HTTPException(status_code=400, detail="Cluster username must be configured before running.")
+        cfg = request.cluster
+        submitted = []
+        for idx, st in enumerate(valid_studies):
+            script_path = EMT_SCRIPT_PATH if st in EMT_STUDY_TYPES else SCRIPT_PATH
+            extra_args = ["--fast"] if st == "EMT_FAST" else []
+            job, meta = await asyncio.to_thread(
+                submit_sbatch_job,
+                kind="simulation",
+                script_rel_path=script_path.name,
+                script_args=[request.grid_filename, *extra_args],
+                label=f"{request.grid_filename} ({st})",
+                grid_filename=request.grid_filename,
+                study_type=st,
+                project_root=PROJECT_ROOT,
+                host=cfg.host,
+                port=cfg.port,
+                username=cfg.username,
+                partition=cfg.partition,
+                cores_per_node=cfg.cores_per_node,
+                ram_gb=cfg.ram_gb,
+                exec_time_min=cfg.exec_time_min,
+                selected_nodes=cfg.selected_nodes,
+                auto_scale_cores=True,
+            )
+            submitted.append({"study": st, "job_id": job.job_id, **meta})
+            # Track the first submitted job in the live status bar if nothing is currently tracked
+            if idx == 0 and _running_remote_job is None and (_running_process is None or _running_process.poll() is not None):
+                _running_remote_job = job
+                _current_grid = request.grid_filename
+                _current_study = st
+        return {
+            "status": "started",
+            "mode": "cluster",
+            "grid": request.grid_filename,
+            "submitted": submitted,
+        }
+
+    # Local mode: start first immediately if idle, queue the rest
+    first_res = None
+    for st in valid_studies:
+        r = RunRequest(
+            grid_filename=request.grid_filename,
+            study_type=st,
+            execution_mode="local",
+            cluster=None,
+        )
+        res = await run_simulation(r)
+        if first_res is None:
+            first_res = res
+    return {
+        "status": "started",
+        "mode": "local",
+        "grid": request.grid_filename,
+        "studies": valid_studies,
+        "queue_length": len(_run_queue),
+        "queue": _queue_summary(),
+        "first": first_res,
+    }
+
+
+@app.post("/api/queue/clear")
+async def clear_run_queue():
+    _run_queue.clear()
+    return {"status": "cleared", "queue_length": 0, "queue": []}
 
 
 @app.get("/api/status")
 async def get_status():
-    global _running_process, _running_remote_job, _current_grid, _running_logs
+    global _running_process, _running_remote_job, _current_grid, _current_study, _running_logs
 
     if _running_remote_job is not None:
         try:
@@ -736,20 +870,37 @@ async def get_status():
                 "status": "running",
                 "mode": "cluster",
                 "grid": _current_grid,
+                "study": _current_study,
                 "job_id": _running_remote_job.job_id,
                 "slurm_state": f"SSH retry: {exc}",
+                "queue": _queue_summary(),
             }
         res["mode"] = "cluster"
+        res["study"] = _current_study
         new_job = res.pop("new_job", None)
         if new_job is not None:
             _running_remote_job = new_job
         elif res["status"] in ("completed", "failed"):
             _running_remote_job = None
             _current_grid = None
+            _current_study = None
+            next_started = await _start_next_queued_if_any()
+            if next_started is not None:
+                res["next_started"] = next_started
+        res["queue"] = _queue_summary()
         return res
 
     if _running_process is None:
-        return {"status": "idle", "grid": None}
+        if _run_queue:
+            await _start_next_queued_if_any()
+            return {
+                "status": "running",
+                "mode": "local",
+                "grid": _current_grid,
+                "study": _current_study,
+                "queue": _queue_summary(),
+            }
+        return {"status": "idle", "grid": None, "queue": []}
 
     poll = _running_process.poll()
 
@@ -764,8 +915,10 @@ async def get_status():
             "status": "running",
             "mode": "local",
             "grid": _current_grid,
+            "study": _current_study,
             "pid": _running_process.pid,
             "live_log": live_log,
+            "queue": _queue_summary(),
         }
 
     stdout, stderr = _read_process_logs(_running_logs)
@@ -775,6 +928,7 @@ async def get_status():
         "status": "completed" if poll == 0 else "failed",
         "mode": "local",
         "grid": _current_grid,
+        "study": _current_study,
         "returncode": poll,
         "stdout": stdout[-2000:] if stdout else "",
         "stderr": stderr[-2000:] if stderr else "",
@@ -782,6 +936,11 @@ async def get_status():
 
     _running_process = None
     _current_grid = None
+    _current_study = None
+    next_started = await _start_next_queued_if_any()
+    if next_started is not None:
+        result["next_started"] = next_started
+    result["queue"] = _queue_summary()
 
     return result
 

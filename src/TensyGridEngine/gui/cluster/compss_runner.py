@@ -805,17 +805,27 @@ def submit_sbatch_job(
         safe_ram_mb = info["summary"]["effective_ram_mb"]
         ram_note = info["summary"]["ram_adjustment_note"]
         eligible_nodes = [n for n in info["nodes"] if n["name"] not in excl_set]
-        if clean_selected:
-            sel_set = set(clean_selected)
-            eligible_nodes = [n for n in eligible_nodes if n["name"] in sel_set] or eligible_nodes
-        if auto_scale_cores:
-            grid_path = project_root / "Grids_and_profiles" / "grids" / grid_filename
-            chosen_cores = recommend_single_node_cores(
-                grid_path=grid_path,
-                available_nodes=eligible_nodes,
-                user_cores=chosen_cores,
-                max_cores_cap=30,
-            )
+        if len(clean_selected) == 1:
+            # User explicitly picked a single node (e.g. psi): use the FULL node (all idle CPUs & RAM)
+            target_node = next((n for n in eligible_nodes if n["name"] == clean_selected[0]), None)
+            if target_node is not None:
+                chosen_cores = max(1, int(target_node.get("cpus_idle") or target_node.get("cpus_total") or chosen_cores))
+                node_mem = int(target_node.get("memory_mb") or safe_ram_mb)
+                # Leave a small 2% safety margin for Slurm overhead (min 512 MB)
+                safe_ram_mb = max(2048, node_mem - max(512, int(node_mem * 0.02)))
+                ram_note = f"Full-node mode on {clean_selected[0]}: using {chosen_cores} cores and {round(safe_ram_mb / 1024.0, 1)} GiB RAM."
+        else:
+            if clean_selected:
+                sel_set = set(clean_selected)
+                eligible_nodes = [n for n in eligible_nodes if n["name"] in sel_set] or eligible_nodes
+            if auto_scale_cores:
+                grid_path = project_root / "Grids_and_profiles" / "grids" / grid_filename
+                chosen_cores = recommend_single_node_cores(
+                    grid_path=grid_path,
+                    available_nodes=eligible_nodes,
+                    user_cores=chosen_cores,
+                    max_cores_cap=30,
+                )
     except Exception:
         pass
 
