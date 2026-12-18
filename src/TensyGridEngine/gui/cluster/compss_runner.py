@@ -70,6 +70,32 @@ class RemoteJob:
     notify_email: str = ""
 
 
+def _grid_bus_tag(grid_filename: str) -> str:
+    """Extract bus count tag from grid filename (e.g. '118', '9', '39'), fallback 'TG'."""
+    stem = Path(grid_filename or "").stem
+    m = re.search(r"(?:ieee[\s_-]*|case[\s_-]*)(\d+)", stem, re.IGNORECASE)
+    if not m:
+        m = re.search(r"(\d+)[\s_-]*bus", stem, re.IGNORECASE)
+    return m.group(1) if m else "TG"
+
+
+def _study_short_tag(study_type: str) -> str:
+    st = (study_type or "RMS").upper()
+    if st == "EMT_FAST":
+        return "EMTF"
+    return st
+
+
+def _slurm_job_name(grid_filename: str, study_type: str, kind: str, suffix: str = "") -> str:
+    bus_tag = _grid_bus_tag(grid_filename)
+    mode_tag = _study_short_tag(study_type)
+    if kind == "simulation":
+        base = f"{bus_tag}_{mode_tag}_BASE"
+    else:
+        base = f"{bus_tag}_{mode_tag}_N-1"
+    return f"{base}_{suffix}" if suffix else base
+
+
 def _parse_slurm_job_id(output: str) -> Optional[str]:
     """Extract the Slurm job ID from enqueue_compss output."""
     patterns = [
@@ -682,6 +708,28 @@ def _poll_slurm_array_job(job: RemoteJob) -> dict[str, Any]:
                 "info": job.label,
             }
 
+        # Guard against transient empty squeue right after submission (<15s)
+        if progress_data is not None and progress_data.get("completed_count", 0) == 0 and progress_data.get("elapsed_seconds", 0) < 15:
+            return {
+                "status": "running",
+                "mode": "cluster",
+                "slurm_state": f"PENDING ({progress_data.get('queued_count', 0)} queued)",
+                "job_id": job.job_id,
+                "elapsed": f"{progress_data['elapsed_seconds']:.0f}s",
+                "nodes": str(job.num_nodes),
+                "nodelist": "",
+                "reason": "Slurm scheduling",
+                "retry_reason": None,
+                "attempt": 1,
+                "excluded_nodes": get_excluded_nodes(job.host),
+                "progress": progress_data,
+                "live_log": live_log,
+                "warnings": [],
+                "retry_suggestion": None,
+                "grid": job.grid_filename,
+                "info": job.label,
+            }
+
         # Array left squeue -> completed! Convert any orphaned running_items (e.g. OOM SIGKILL) to ERROR
         if progress_data is not None and progress_data.get("running_items"):
             stale_running = progress_data.get("running_items") or []
@@ -1102,7 +1150,10 @@ def submit_sbatch_job(
     py_path = f"{remote_app}/src:{remote_app}/src/TensyGridEngine"
     quoted_args = " ".join(shlex.quote(a) for a in full_args)
     # Do not set #SBATCH --time so Slurm uses the partition's default (infinite on Multivac)
-    job_name = f"tg-{kind[:6]}"
+    suffix = ""
+    if kind == "contingency" and len(script_args) >= 3:
+        suffix = str(script_args[2]).strip()
+    job_name = _slurm_job_name(grid_filename, study_type, kind, suffix=suffix)
 
     nodelist_line = f"#SBATCH --nodelist={clean_selected[0]}\n" if len(clean_selected) == 1 else ""
     exclude_line = f"#SBATCH --exclude={','.join(merged_excluded)}\n" if merged_excluded else ""
@@ -1298,7 +1349,11 @@ def list_remote_runs(
             "    out = subprocess.check_output(['squeue', '-h', '-u', os.environ.get('USER', ''), '-o', '%i|%T|%M|%D'], text=True, stderr=subprocess.DEVNULL)\n"
             "    for line in out.splitlines():\n"
             "        p = line.strip().split('|')\n"
-            "        if len(p) >= 2: active[p[0]] = p[1]\n"
+            "        if len(p) >= 2:\n"
+            "            active[p[0]] = p[1]\n"
+            "            base_id = p[0].split('_')[0]\n"
+            "            if base_id != p[0] and (base_id not in active or p[1] == 'RUNNING'):\n"
+            "                active[base_id] = p[1]\n"
             "except Exception: pass\n"
             f"entries = sorted([d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d))], key=lambda d: os.path.getmtime(os.path.join(base, d)), reverse=True)[:{int(limit)}]\n"
             "rows = []\n"
@@ -1312,15 +1367,16 @@ def list_remote_runs(
             "    tg = sorted(glob.glob(os.path.join(p, 'precomputed_builds', '*.tensygrid')), key=os.path.getmtime, reverse=True)\n"
             "    bj = os.path.join(p, 'batch_n1_result.json')\n"
             "    pj = os.path.join(p, 'progress.json')\n"
+            "    qj = os.path.join(p, 'queue.json')\n"
             "    job_id = str(meta.get('job_id') or '')\n"
             "    if not job_id:\n"
             "        for lf in glob.glob(os.path.join(p, '*.out')):\n"
             "            m = re.search(r'(?:compss|sbatch)-(\\d+)\\.out$', lf)\n"
             "            if m: job_id = m.group(1); break\n"
-            "    kind = meta.get('kind') or ('contingency_batch' if (os.path.isfile(bj) or os.path.isfile(pj) or d.startswith('contingency_batch')) else ('contingency' if d.startswith('contingency') else 'simulation'))\n"
+            "    kind = meta.get('kind') or ('contingency_array' if os.path.isfile(qj) else ('contingency_batch' if (os.path.isfile(bj) or os.path.isfile(pj) or d.startswith('contingency_batch')) else ('contingency' if d.startswith('contingency') else 'simulation')))\n"
             "    state = active.get(job_id, '')\n"
             "    if not state:\n"
-            "        if tg or os.path.isfile(bj): state = 'COMPLETED'\n"
+            "        if tg or os.path.isfile(bj) or os.path.isfile(qj): state = 'COMPLETED'\n"
             "        elif os.path.isfile(pj): state = 'PARTIAL'\n"
             "        else: state = 'FINISHED'\n"
             "    grid = meta.get('grid_filename') or ''\n"
@@ -1328,6 +1384,10 @@ def list_remote_runs(
             "    if not grid and os.path.isfile(pj):\n"
             "        try:\n"
             "            pd = json.load(open(pj)); grid = pd.get('grid_name', ''); study = pd.get('study', '')\n"
+            "        except Exception: pass\n"
+            "    if not grid and os.path.isfile(qj):\n"
+            "        try:\n"
+            "            qd = json.load(open(qj)); grid = qd.get('grid_name', ''); study = qd.get('study', '')\n"
             "        except Exception: pass\n"
             "    if not grid and tg: grid = os.path.basename(tg[0])\n"
             "    rows.append({\n"
@@ -1341,7 +1401,7 @@ def list_remote_runs(
             "        'slurm_state': state,\n"
             "        'tensygrid_path': tg[0] if tg else None,\n"
             "        'tensygrid_name': os.path.basename(tg[0]) if tg else None,\n"
-            "        'has_batch_json': os.path.isfile(bj) or os.path.isfile(pj),\n"
+            "        'has_batch_json': os.path.isfile(bj) or os.path.isfile(pj) or os.path.isfile(qj),\n"
             "        'modified': os.path.getmtime(p),\n"
             "        'num_nodes': meta.get('num_nodes', 1),\n"
             "        'cores_per_node': meta.get('cores_per_node', 4),\n"
@@ -1402,12 +1462,47 @@ def download_remote_run_result(
                 sftp.close()
             return {"kind": "simulation", "filename": fname, "run_id": run_id}
 
-        # Otherwise check for N-1 batch JSON (batch_n1_result.json or progress.json)
+        # Otherwise check for N-1 batch JSON (batch_n1_result.json, progress.json, or Slurm array queue.json + partial/*.json)
         _, json_out, _ = run_remote_command(
             client,
             f"cat {shlex.quote(run_dir + '/batch_n1_result.json')} 2>/dev/null || cat {shlex.quote(run_dir + '/progress.json')} 2>/dev/null || true",
             timeout=20,
         )
+        if not json_out.strip():
+            agg_py = (
+                "import glob, json, os, time\n"
+                f"rdir = {run_dir!r}\n"
+                "qf = os.path.join(rdir, 'queue.json')\n"
+                "if not os.path.exists(qf): raise SystemExit(0)\n"
+                "q = json.load(open(qf, encoding='utf-8'))\n"
+                "items = q.get('items', [])\n"
+                "id_by_eid = {it['element_id']: it.get('id') for it in items}\n"
+                "done, done_ids = [], set()\n"
+                "for p in glob.glob(os.path.join(rdir, 'partial', '*.json')):\n"
+                "    try:\n"
+                "        d = json.load(open(p, encoding='utf-8'))\n"
+                "        eid = d.get('element_id')\n"
+                "        if not eid or eid in done_ids: continue\n"
+                "        done_ids.add(eid)\n"
+                "        st = d.get('status', 'STABLE')\n"
+                "        cid = id_by_eid.get(eid)\n"
+                "        if st == 'ERROR':\n"
+                "            done.append({'id': cid, 'contingency_type': d.get('contingency_type',''), 'element_id': eid, 'element_name': d.get('element_name', eid), 'status': 'ERROR', 'stable': False, 'margin': None, 'worst_damping': None, 'n_eigenvalues': 0, 'elapsed_seconds': d.get('elapsed_seconds'), 'worker': d.get('worker',''), 'has_detail': False, 'error': d.get('error','Error')})\n"
+                "        else:\n"
+                "            cm = d.get('critical_modes') or []\n"
+                "            wd = min((m['damping'] for m in cm if 'damping' in m), default=None)\n"
+                "            done.append({'id': cid, 'contingency_type': d.get('contingency_type',''), 'element_id': eid, 'element_name': d.get('element_name', eid), 'status': st, 'stable': bool(d.get('stable', False)), 'margin': d.get('margin'), 'worst_damping': wd, 'n_eigenvalues': d.get('n_eigenvalues', 0), 'elapsed_seconds': d.get('elapsed_seconds'), 'worker': d.get('worker',''), 'has_detail': True, 'error': None})\n"
+                "    except Exception: pass\n"
+                "sev = {'UNSTABLE': 0, 'ERROR': 1, 'MARGINAL': 2, 'STABLE': 3}\n"
+                "done.sort(key=lambda r: (sev.get(r['status'], 4), -(r['margin'] if r['margin'] is not None else -1e9)))\n"
+                "queued = [it for it in items if it['element_id'] not in done_ids]\n"
+                "workers = sorted({r['worker'] for r in done if r.get('worker')})\n"
+                "pfiles = glob.glob(os.path.join(rdir, 'partial', '*.json'))\n"
+                "last_t = max((os.path.getmtime(p) for p in pfiles), default=float(q.get('t_start', time.time())))\n"
+                "el = round(float(q.get('prev_elapsed', 0.0)) + max(0.0, last_t - float(q.get('t_start', last_t))), 2)\n"
+                "print(json.dumps({'grid_name': q.get('grid_name',''), 'study': q.get('study','RMS'), 'compss_active': True, 'total_contingencies': len(items), 'completed_count': len(done), 'running_count': 0, 'queued_count': len(queued), 'unstable_count': sum(1 for r in done if r['status']=='UNSTABLE'), 'marginal_count': sum(1 for r in done if r['status']=='MARGINAL'), 'stable_count': sum(1 for r in done if r['status']=='STABLE'), 'error_count': sum(1 for r in done if r['status']=='ERROR'), 'workers_used': workers, 'elapsed_seconds': el, 'contingencies': done, 'running_items': [], 'queued_items': queued, 'priority_ids': []}))\n"
+            )
+            _, json_out, _ = run_remote_command(client, f"python3 -c {shlex.quote(agg_py)} 2>/dev/null || true", timeout=20)
         if json_out.strip():
             data = json.loads(json_out)
             job_stub = RemoteJob(
@@ -1703,9 +1798,10 @@ def submit_slurm_array_batch(
             extra_sbatch.append(f"#SBATCH --mail-user={email_clean}")
 
         n_workers = max(1, min(max_par, remaining))
+        arr_job_name = _slurm_job_name(grid_filename, study_type, "contingency_array")
         sbatch_lines = [
             "#!/bin/bash",
-            "#SBATCH --job-name=TG_N1",
+            f"#SBATCH --job-name={arr_job_name}",
             f"#SBATCH --partition={partition}",
             f"#SBATCH --array=1-{n_workers}",
             "#SBATCH --nodes=1",

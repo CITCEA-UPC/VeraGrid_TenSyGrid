@@ -20,11 +20,22 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+
+def _build_cont_job_name(grid_name: str, study: str, cont_id: int) -> str:
+    stem = Path(grid_name or "").stem
+    m = re.search(r"(?:ieee[\s_-]*|case[\s_-]*)(\d+)", stem, re.IGNORECASE)
+    if not m:
+        m = re.search(r"(\d+)[\s_-]*bus", stem, re.IGNORECASE)
+    bus_tag = m.group(1) if m else "TG"
+    mode_tag = "EMTF" if (study or "").upper() == "EMT_FAST" else (study or "RMS").upper()
+    return f"{bus_tag}_{mode_tag}_N-1_{cont_id}"
 
 project_base = (
     Path(os.environ["TENSYGRID_PROJECT_ROOT"])
@@ -174,13 +185,14 @@ def cmd_work(args: argparse.Namespace) -> None:
     cont_id = item.get("id")
     worker = socket.gethostname().split(".")[0]
 
-    # Best-effort rename of this Slurm array task to TG_N1_<id>
+    # Best-effort rename of this Slurm array task to <BUS>_<MODE>_N-1_<id>
     if cont_id is not None:
         slurm_jid = os.environ.get("SLURM_JOB_ID", "")
         if slurm_jid:
             try:
+                jname = _build_cont_job_name(grid_name, study, cont_id)
                 subprocess.run(
-                    ["scontrol", "update", f"JobId={slurm_jid}", f"JobName=TG_N1_{cont_id}"],
+                    ["scontrol", "update", f"JobId={slurm_jid}", f"JobName={jname}"],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     timeout=5,
@@ -515,8 +527,9 @@ def cmd_work_loop(args: argparse.Namespace) -> None:
             slurm_jid = os.environ.get("SLURM_JOB_ID", "")
             if slurm_jid:
                 try:
+                    jname = _build_cont_job_name(grid_name, study, cont_id)
                     subprocess.run(
-                        ["scontrol", "update", f"JobId={slurm_jid}", f"JobName=TG_N1_{cont_id}"],
+                        ["scontrol", "update", f"JobId={slurm_jid}", f"JobName={jname}"],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         timeout=5,

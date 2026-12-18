@@ -1683,13 +1683,15 @@
 
         document.querySelector('[data-tab="status"]').click();
 
-        stopContingencyTimer();
+        if (!_batchPollTimer) {
+          stopContingencyTimer();
+          document.getElementById('contingency-timer').style.display = 'none';
+          document.getElementById('contingency-timer').textContent = '';
+          contingencyTimerStart = 0;
+        }
         stopSimulationTimer();
-        document.getElementById('contingency-timer').style.display = 'none';
-        document.getElementById('contingency-timer').textContent = '';
         document.getElementById('sim-timer').style.display = 'none';
         document.getElementById('sim-timer').textContent = '';
-        contingencyTimerStart = 0;
         simTimerStart = 0;
 
         document.getElementById('after-contingency-card').style.display = 'none';
