@@ -26,13 +26,18 @@ from cluster import (
     cancel_compss_job,
     check_remote_env,
     check_ssh_status,
+    clear_excluded_nodes,
     ensure_remote_env,
     generate_gos_xml,
+    get_excluded_nodes,
     get_or_create_local_key,
     inspect_cluster,
     poll_compss_job,
+    prioritize_remote_contingency,
+    read_remote_partial_contingency,
     setup_ssh_key,
     submit_compss_job,
+    submit_sbatch_job,
 )
 
 app = FastAPI(title="TenSyGrid Stability Monitor")
@@ -109,19 +114,26 @@ _batch_process: Optional[subprocess.Popen] = None
 _batch_remote_job: Optional[RemoteJob] = None
 _batch_info: Optional[str] = None
 _batch_logs: Optional[tuple[Path, Path]] = None
+_batch_local_dir: Optional[Path] = None
+_last_batch_remote_job: Optional[RemoteJob] = None
+_last_batch_local_dir: Optional[Path] = None
 
 
 class ClusterConfigPayload(BaseModel):
     host: str = "iocex.upc.edu"
     port: int = 1022
     username: str = ""
-    partition: str = "dops"
+    partition: str = "all"
     max_machines: int = 5
     cores_per_node: int = 4
-    ram_per_core_gb: int = 4
-    ram_gb: int = 16
+    ram_per_core_gb: int = 3
+    ram_gb: int = 12
     exec_time_min: int = 30
     selected_nodes: list[str] = []
+
+
+class PrioritizeRequest(BaseModel):
+    element_id: str
 
 
 class SSHSetupRequest(BaseModel):
@@ -474,7 +486,7 @@ async def cluster_nodes(cfg: ClusterConfigPayload):
     if not cfg.username:
         raise HTTPException(status_code=400, detail="Cluster username is required.")
     try:
-        return await asyncio.to_thread(
+        info = await asyncio.to_thread(
             inspect_cluster,
             cfg.host,
             cfg.port,
@@ -483,8 +495,15 @@ async def cluster_nodes(cfg: ClusterConfigPayload):
             cfg.cores_per_node,
             cfg.ram_gb,
         )
+        info["excluded_nodes"] = get_excluded_nodes(cfg.host)
+        return info
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post("/api/cluster/excluded/clear")
+async def cluster_clear_excluded(cfg: ClusterConfigPayload):
+    return {"excluded_nodes": clear_excluded_nodes(cfg.host)}
 
 
 @app.post("/api/cluster/env/status")
@@ -564,8 +583,10 @@ async def run_simulation(request: RunRequest):
             raise HTTPException(status_code=400, detail="Cluster username must be configured before running.")
         cfg = request.cluster
         try:
+            # Single-grid Run Analysis uses direct sbatch on 1 node (no ~50s COMPSs JVM/NIO startup overhead)
+            # and auto-scales cores (4..30) based on grid size and node availability.
             job, meta = await asyncio.to_thread(
-                submit_compss_job,
+                submit_sbatch_job,
                 kind="simulation",
                 script_rel_path=script_path.name,
                 script_args=[request.grid_filename, *extra_args],
@@ -577,11 +598,11 @@ async def run_simulation(request: RunRequest):
                 port=cfg.port,
                 username=cfg.username,
                 partition=cfg.partition,
-                max_machines=cfg.max_machines,
                 cores_per_node=cfg.cores_per_node,
                 ram_gb=cfg.ram_gb,
                 exec_time_min=cfg.exec_time_min,
                 selected_nodes=cfg.selected_nodes,
+                auto_scale_cores=True,
             )
             _running_remote_job = job
             return {
@@ -627,7 +648,10 @@ async def get_status():
                 "slurm_state": f"SSH retry: {exc}",
             }
         res["mode"] = "cluster"
-        if res["status"] in ("completed", "failed"):
+        new_job = res.pop("new_job", None)
+        if new_job is not None:
+            _running_remote_job = new_job
+        elif res["status"] in ("completed", "failed"):
             _running_remote_job = None
             _current_grid = None
         return res
@@ -759,7 +783,7 @@ async def run_contingency(request: ContingencyRequest):
         cfg = request.cluster
         try:
             job, meta = await asyncio.to_thread(
-                submit_compss_job,
+                submit_sbatch_job,
                 kind="contingency",
                 script_rel_path=CONTINGENCY_SCRIPT_PATH.name,
                 script_args=[
@@ -776,12 +800,12 @@ async def run_contingency(request: ContingencyRequest):
                 port=cfg.port,
                 username=cfg.username,
                 partition=cfg.partition,
-                max_machines=min(2, cfg.max_machines),
                 cores_per_node=cfg.cores_per_node,
                 ram_gb=cfg.ram_gb,
                 exec_time_min=cfg.exec_time_min,
                 result_json_name="contingency_result.json",
-                selected_nodes=cfg.selected_nodes[:2] if cfg.selected_nodes else [],
+                selected_nodes=cfg.selected_nodes[:1] if cfg.selected_nodes else [],
+                auto_scale_cores=True,
             )
             _contingency_remote_job = job
             return {
@@ -832,7 +856,10 @@ async def get_contingency_status():
                 "slurm_state": f"SSH retry: {exc}",
             }
         res["mode"] = "cluster"
-        if res["status"] in ("completed", "failed"):
+        new_job = res.pop("new_job", None)
+        if new_job is not None:
+            _contingency_remote_job = new_job
+        elif res["status"] in ("completed", "failed"):
             _contingency_remote_job = None
             _contingency_info = None
         return res
@@ -900,6 +927,7 @@ async def get_contingency_status():
 @app.post("/api/run-contingency-batch")
 async def run_contingency_batch(request: BatchContingencyRequest):
     global _batch_process, _batch_remote_job, _batch_info, _batch_logs
+    global _batch_local_dir, _last_batch_remote_job, _last_batch_local_dir
 
     if (_batch_process is not None and _batch_process.poll() is None) or _batch_remote_job is not None:
         raise HTTPException(status_code=409, detail=f"Batch N-1 scan already running: {_batch_info}")
@@ -920,6 +948,8 @@ async def run_contingency_batch(request: BatchContingencyRequest):
             _batch_info = None
             raise HTTPException(status_code=400, detail="Cluster username must be configured before running.")
         cfg = request.cluster
+        worker_nodes = max(1, (len(cfg.selected_nodes) or cfg.max_machines) - 1)
+        window = max(4, min(24, worker_nodes * max(1, cfg.cores_per_node)))
         try:
             job, meta = await asyncio.to_thread(
                 submit_compss_job,
@@ -929,6 +959,7 @@ async def run_contingency_batch(request: BatchContingencyRequest):
                     "--grid", request.grid_filename,
                     "--study", study_type,
                     "--types", types_csv,
+                    "--window", str(window),
                 ],
                 label=_batch_info,
                 grid_filename=request.grid_filename,
@@ -946,6 +977,9 @@ async def run_contingency_batch(request: BatchContingencyRequest):
                 selected_nodes=cfg.selected_nodes,
             )
             _batch_remote_job = job
+            _last_batch_remote_job = job
+            _batch_local_dir = None
+            _last_batch_local_dir = None
             return {
                 "status": "started",
                 "mode": "cluster",
@@ -957,6 +991,12 @@ async def run_contingency_batch(request: BatchContingencyRequest):
             raise HTTPException(status_code=500, detail=str(exc))
 
     _remove_logs(_batch_logs)
+    local_dir = Path(tempfile.gettempdir()) / "tensygrid_dashboard" / f"batch_{int(time.time())}"
+    local_dir.mkdir(parents=True, exist_ok=True)
+    _batch_local_dir = local_dir
+    _last_batch_local_dir = local_dir
+    _last_batch_remote_job = None
+
     _batch_process, _batch_logs = _spawn_logged(
         [
             str(VENV_PYTHON),
@@ -964,6 +1004,9 @@ async def run_contingency_batch(request: BatchContingencyRequest):
             "--grid", request.grid_filename,
             "--study", study_type,
             "--types", types_csv,
+            "--progress-dir", str(local_dir),
+            "--output-json", str(local_dir / "batch_n1_result.json"),
+            "--window", "1",
         ],
         prefix="contingency_batch",
         cwd=TENSYGRID_DIR,
@@ -978,7 +1021,7 @@ async def run_contingency_batch(request: BatchContingencyRequest):
 
 @app.get("/api/contingency-batch-status")
 async def get_contingency_batch_status():
-    global _batch_process, _batch_remote_job, _batch_info, _batch_logs
+    global _batch_process, _batch_remote_job, _batch_info, _batch_logs, _last_batch_remote_job
 
     if _batch_remote_job is not None:
         try:
@@ -992,7 +1035,12 @@ async def get_contingency_batch_status():
                 "slurm_state": f"SSH retry: {exc}",
             }
         res["mode"] = "cluster"
-        if res["status"] in ("completed", "failed"):
+        new_job = res.pop("new_job", None)
+        if new_job is not None:
+            _batch_remote_job = new_job
+            _last_batch_remote_job = new_job
+        elif res["status"] in ("completed", "failed"):
+            _last_batch_remote_job = _batch_remote_job
             _batch_remote_job = None
             _batch_info = None
         return res
@@ -1000,14 +1048,36 @@ async def get_contingency_batch_status():
     if _batch_process is None:
         return {"status": "idle", "info": None}
 
+    progress_data = None
+    if _batch_local_dir is not None:
+        pfile = _batch_local_dir / "progress.json"
+        if pfile.exists():
+            try:
+                progress_data = json.loads(pfile.read_text(encoding="utf-8"))
+            except Exception:
+                progress_data = None
+
     poll = _batch_process.poll()
     if poll is None:
-        return {"status": "running", "mode": "local", "info": _batch_info, "pid": _batch_process.pid}
+        return {
+            "status": "running",
+            "mode": "local",
+            "info": _batch_info,
+            "pid": _batch_process.pid,
+            "progress": progress_data,
+        }
 
     stdout, stderr = _read_process_logs(_batch_logs)
     _batch_logs = None
-    data = None
-    if poll == 0:
+    data = progress_data
+    if poll == 0 and _batch_local_dir is not None:
+        out_file = _batch_local_dir / "batch_n1_result.json"
+        if out_file.exists():
+            try:
+                data = json.loads(out_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+    if poll == 0 and data is None:
         for m in re.finditer(r'\{.*\}', stdout or "", re.DOTALL):
             try:
                 cand = json.loads(m.group(0))
@@ -1029,6 +1099,61 @@ async def get_contingency_batch_status():
     _batch_process = None
     _batch_info = None
     return result
+
+
+@app.post("/api/contingency-batch/prioritize")
+async def prioritize_batch_contingency(req: PrioritizeRequest):
+    element_id = req.element_id.strip()
+    if not element_id:
+        raise HTTPException(status_code=400, detail="element_id is required")
+
+    if _batch_remote_job is not None:
+        try:
+            items = await asyncio.to_thread(prioritize_remote_contingency, _batch_remote_job, element_id)
+            return {"status": "ok", "priority_ids": items}
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    if _batch_local_dir is not None:
+        prio_file = _batch_local_dir / "priority.json"
+        try:
+            items = json.loads(prio_file.read_text(encoding="utf-8")) if prio_file.exists() else []
+            if not isinstance(items, list):
+                items = []
+        except Exception:
+            items = []
+        if element_id not in items:
+            items.insert(0, element_id)
+        tmp = prio_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(items), encoding="utf-8")
+        tmp.replace(prio_file)
+        return {"status": "ok", "priority_ids": items}
+
+    raise HTTPException(status_code=404, detail="No active batch N-1 scan to prioritize")
+
+
+@app.get("/api/contingency-batch/detail/{element_id}")
+async def get_batch_contingency_detail(element_id: str):
+    safe_id = re.sub(r"[^A-Za-z0-9._-]", "", element_id)
+    if not safe_id:
+        raise HTTPException(status_code=400, detail="Invalid element_id")
+
+    remote_job = _batch_remote_job or _last_batch_remote_job
+    if remote_job is not None:
+        data = await asyncio.to_thread(read_remote_partial_contingency, remote_job, safe_id)
+        if data is not None:
+            return data
+
+    local_dir = _batch_local_dir or _last_batch_local_dir
+    if local_dir is not None:
+        p = local_dir / "partial" / f"{safe_id}.json"
+        if p.exists():
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=str(exc))
+
+    raise HTTPException(status_code=404, detail=f"Detailed result for {safe_id} not available yet")
 
 
 @app.post("/api/cancel-contingency-batch")

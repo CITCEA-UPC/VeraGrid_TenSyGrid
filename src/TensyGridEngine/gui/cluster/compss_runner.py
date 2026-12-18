@@ -1,4 +1,4 @@
-"""Remote COMPSs job submission, monitoring, cancellation, and result retrieval."""
+"""Remote COMPSs job submission, monitoring, cancellation, auto-retry failover, and result retrieval."""
 
 from __future__ import annotations
 
@@ -13,6 +13,27 @@ from typing import Any, Optional
 from .remote_env import MODULE_INIT_SNIPPET, REMOTE_BASE_DIR_NAME, ensure_remote_env
 from .slurm_inspector import compute_safe_node_memory_mb, inspect_cluster
 from .ssh_manager import open_ssh_client, run_remote_command
+
+
+# Session-level excluded nodes per cluster host (populated automatically on node/network failures)
+_SESSION_EXCLUDED_NODES: dict[str, set[str]] = {}
+
+
+def get_excluded_nodes(host: str) -> list[str]:
+    return sorted(_SESSION_EXCLUDED_NODES.get(host, set()))
+
+
+def mark_excluded_nodes(host: str, nodes: list[str]) -> list[str]:
+    bucket = _SESSION_EXCLUDED_NODES.setdefault(host, set())
+    for n in nodes:
+        if n and n.strip():
+            bucket.add(n.strip())
+    return sorted(bucket)
+
+
+def clear_excluded_nodes(host: str) -> list[str]:
+    _SESSION_EXCLUDED_NODES.pop(host, None)
+    return []
 
 
 @dataclass
@@ -33,6 +54,19 @@ class RemoteJob:
     result_json_remote: Optional[str] = None
     study_type: str = "RMS"
     grid_filename: str = ""
+    # Context retained for automatic failover retries on node/master failures
+    script_rel_path: str = ""
+    script_args: list[str] = field(default_factory=list)
+    project_root: Optional[Path] = None
+    max_machines: int = 5
+    ram_gb: int = 16
+    exec_time_min: int = 30
+    result_json_name: Optional[str] = None
+    selected_nodes: list[str] = field(default_factory=list)
+    excluded_nodes: list[str] = field(default_factory=list)
+    attempt: int = 1
+    max_retries: int = 2
+    last_retry_reason: Optional[str] = None
 
 
 def _parse_slurm_job_id(output: str) -> Optional[str]:
@@ -46,13 +80,105 @@ def _parse_slurm_job_id(output: str) -> Optional[str]:
         m = re.search(pat, output, re.IGNORECASE)
         if m:
             return m.group(1)
-    # Fallback: last standalone integer on a line mentioning "submitted" or "job"
     for line in reversed(output.splitlines()):
         if "job" in line.lower() or "submit" in line.lower():
             nums = re.findall(r"\b(\d{3,})\b", line)
             if nums:
                 return nums[-1]
     return None
+
+
+def _expand_first_slurm_node(nodelist: str) -> Optional[str]:
+    """Extract the first (master) hostname from a Slurm nodelist string like 'cetus,dops-b[18-20]'."""
+    if not nodelist:
+        return None
+    first = nodelist.strip().split(",")[0].strip()
+    if not first or first.startswith("("):
+        return None
+    m = re.match(r"^([A-Za-z0-9._-]+)\[(\d+)", first)
+    if m:
+        return f"{m.group(1)}{m.group(2)}"
+    return first
+
+
+def _detect_node_failure(
+    slurm_state: str,
+    err_text: str,
+    runtime_log: str,
+    nodelist: str,
+) -> tuple[bool, list[str], str]:
+    """Detect infrastructure/node/network failures that warrant automatic retry on other nodes.
+
+    Returns ``(is_node_failure, faulty_nodes, human_reason)``.
+    Never triggers on Python application errors (ValueError, ModuleNotFoundError, etc.).
+    """
+    combined = f"{err_text}\n{runtime_log}"
+    master_node = _expand_first_slurm_node(nodelist)
+
+    # Also check slurmstepd-<host> if nodelist wasn't populated
+    if not master_node:
+        m_step = re.search(r"slurmstepd-([A-Za-z0-9._-]+):", combined)
+        if m_step:
+            master_node = m_step.group(1)
+
+    failed_workers: list[str] = []
+    # Pattern 1: UnresolvedAddressException -> RemoteAddress: <host>/<unresolved>
+    for m in re.finditer(r"RemoteAddress:\s*([A-Za-z0-9._-]+)/<unresolved>", combined):
+        h = m.group(1)
+        if h not in failed_workers:
+            failed_workers.append(h)
+
+    # Pattern 2: InitNodeException / START_CMD_ERROR in resource <host>
+    for m in re.finditer(r"started NIO worker in resource\s+([A-Za-z0-9._-]+)", combined):
+        h = m.group(1).rstrip(".")
+        if h not in failed_workers:
+            failed_workers.append(h)
+
+    # Pattern 3: initiating worker <host>
+    for m in re.finditer(r"initiating worker\s+([A-Za-z0-9._-]+)", combined):
+        h = m.group(1).rstrip(".")
+        if h not in failed_workers:
+            failed_workers.append(h)
+
+    has_dns_error = "UnresolvedAddressException" in combined
+    has_start_error = "InitNodeException" in combined or "START_CMD_ERROR" in combined
+
+    # Slurm node failure (master or allocated node crashed/rebooted)
+    if slurm_state in ("NODE_FAIL", "BOOT_FAIL"):
+        culprits = [master_node] if master_node else failed_workers
+        reason = f"Slurm reported {slurm_state}" + (f" on {master_node}" if master_node else "")
+        return True, culprits, reason
+
+    if has_dns_error or has_start_error:
+        # If multiple workers failed to connect from the same master, or DNS resolution failed on master,
+        # blame the master node (e.g. cetus unable to resolve dops-b*) AND any specifically named worker.
+        culprits: list[str] = []
+        if has_dns_error and master_node:
+            culprits.append(master_node)
+            reason = (
+                f"Master node {master_node} could not resolve worker(s) "
+                f"{', '.join(failed_workers) or 'unknown'} (UnresolvedAddressException)"
+            )
+            return True, culprits, reason
+
+        if len(failed_workers) >= 2 and master_node:
+            culprits.append(master_node)
+            reason = f"Master node {master_node} failed to start multiple workers ({', '.join(failed_workers)})"
+            return True, culprits, reason
+
+        if failed_workers:
+            culprits.extend(failed_workers)
+            reason = f"Worker node(s) {', '.join(failed_workers)} failed to start COMPSs NIO worker"
+            return True, culprits, reason
+
+        if master_node:
+            culprits.append(master_node)
+            reason = f"COMPSs startup failed on master node {master_node}"
+            return True, culprits, reason
+
+        return True, [], "COMPSs node startup/connection error"
+
+    return False, [], ""
 
 
 def _select_node_count(
@@ -63,9 +189,11 @@ def _select_node_count(
     port: int,
     username: str,
     partition: str,
+    excluded_nodes: Optional[list[str]] = None,
 ) -> tuple[int, int, Optional[str]]:
     """Determine (num_nodes, safe_ram_mb, ram_note) based on live Slurm availability."""
     requested_nodes = max(1, int(max_machines))
+    excl = set(excluded_nodes or [])
     try:
         info = inspect_cluster(
             host=host,
@@ -77,12 +205,12 @@ def _select_node_count(
         )
         safe_ram_mb = info["summary"]["effective_ram_mb"]
         ram_note = info["summary"]["ram_adjustment_note"]
-        matching = info["summary"]["matching_nodes"]
+        eligible_nodes = [n for n in info["nodes"] if n["name"] not in excl]
+        matching = sum(1 for n in eligible_nodes if n["fits_request"])
         if matching > 0:
             chosen_nodes = min(requested_nodes, matching)
         else:
-            # If all matching nodes are currently busy, submit with requested_nodes (capped to total)
-            total = max(1, info["summary"]["total_nodes"])
+            total = max(1, len(eligible_nodes))
             chosen_nodes = min(requested_nodes, total)
         return chosen_nodes, safe_ram_mb, ram_note
     except Exception:
@@ -102,13 +230,17 @@ def submit_compss_job(
     host: str,
     port: int,
     username: str,
-    partition: str = "dops",
+    partition: str = "all",
     max_machines: int = 5,
     cores_per_node: int = 4,
-    ram_gb: int = 16,
+    ram_gb: int = 12,
     exec_time_min: int = 30,
     result_json_name: Optional[str] = None,
     selected_nodes: Optional[list[str]] = None,
+    excluded_nodes: Optional[list[str]] = None,
+    attempt: int = 1,
+    max_retries: int = 2,
+    retry_reason: Optional[str] = None,
 ) -> tuple[RemoteJob, dict[str, Any]]:
     """Bootstrap remote venv/code and submit a PyCOMPSs job via enqueue_compss."""
     env_info = ensure_remote_env(
@@ -118,7 +250,14 @@ def submit_compss_job(
         project_root=project_root,
         grid_filename=grid_filename,
     )
-    clean_selected = [n.strip() for n in (selected_nodes or []) if n and n.strip()]
+
+    merged_excluded = sorted(set(get_excluded_nodes(host)) | set(excluded_nodes or []))
+    excl_set = set(merged_excluded)
+    clean_selected = [
+        n.strip() for n in (selected_nodes or [])
+        if n and n.strip() and n.strip() not in excl_set
+    ]
+
     num_nodes, safe_ram_mb, ram_note = _select_node_count(
         max_machines=len(clean_selected) if clean_selected else max_machines,
         cores_per_node=cores_per_node,
@@ -127,6 +266,7 @@ def submit_compss_job(
         port=port,
         username=username,
         partition=partition,
+        excluded_nodes=merged_excluded,
     )
     if clean_selected:
         num_nodes = len(clean_selected)
@@ -134,7 +274,7 @@ def submit_compss_job(
     remote_base = env_info["remote_base"]
     remote_venv = env_info["remote_venv"]
     remote_app = env_info["remote_app"]
-    stamp = f"{kind}_{int(time.time())}"
+    stamp = f"{kind}_{int(time.time())}_a{attempt}"
     run_dir = f"{remote_base}/runs/{stamp}"
     remote_script = f"{remote_app}/src/TensyGridEngine/{script_rel_path}"
     result_json_remote = f"{run_dir}/{result_json_name}" if result_json_name else None
@@ -157,27 +297,30 @@ def submit_compss_job(
     if result_json_remote:
         full_args.extend(["--output-json", result_json_remote])
 
-    # Write a tiny wrapper script in run_dir so:
-    # 1) filenames with spaces (e.g. "IEEE 9 Bus EMT PV bus1_bus2.veragrid") are never split by enqueue_compss/sbatch
-    # 2) TENSYGRID_PROJECT_ROOT and __file__ point to remote_app instead of pycompss/runtime/launch.py
+    script_module_name = Path(script_rel_path).stem
     wrapper_script_path = f"{run_dir}/compss_entry.py"
     wrapper_source = (
-        "import os, runpy, sys\n"
+        "import importlib, os, sys\n"
         f"os.environ['TENSYGRID_PROJECT_ROOT'] = {remote_app!r}\n"
         f"os.environ['TENSYGRID_USE_COMPSS'] = '1'\n"
         f"for p in ({remote_app + '/src'!r}, {remote_app + '/src/TensyGridEngine'!r}):\n"
         "    if p not in sys.path:\n"
         "        sys.path.insert(0, p)\n"
         f"sys.argv = [{remote_script!r}] + {full_args!r}\n"
-        f"runpy.run_path({remote_script!r}, run_name='__main__')\n"
+        f"_mod = importlib.import_module({script_module_name!r})\n"
+        "if hasattr(_mod, 'main'):\n"
+        "    _mod.main()\n"
     )
 
     nodelist_export = (
         f"export SBATCH_NODELIST={shlex.quote(','.join(clean_selected))} && "
         if clean_selected else ""
     )
+    exclude_export = (
+        f"export SBATCH_EXCLUDE={shlex.quote(','.join(merged_excluded))} && "
+        if merged_excluded else ""
+    )
 
-    # Snapshot existing precomputed files before run so we know which .tensygrid file was created
     submit_cmd = (
         f"mkdir -p {shlex.quote(run_dir)} && "
         f"cd {shlex.quote(run_dir)} && "
@@ -188,6 +331,7 @@ def submit_compss_job(
         "export MPLBACKEND=Agg && "
         "export QT_QPA_PLATFORM=offscreen && "
         f"{nodelist_export}"
+        f"{exclude_export}"
         "enqueue_compss "
         f"--queue={shlex.quote(partition)} "
         f"--job_name={shlex.quote(job_name)} "
@@ -217,10 +361,10 @@ def submit_compss_job(
         rc, out, err = run_remote_command(client, submit_cmd, timeout=60)
         combined = f"{out}\n{err}".strip()
         if rc != 0:
-            raise RuntimeError(f"enqueue_compss ha fallat (rc={rc}):\n{combined[-1500:]}")
+            raise RuntimeError(f"enqueue_compss failed (rc={rc}):\n{combined[-1500:]}")
         job_id = _parse_slurm_job_id(combined)
         if not job_id:
-            raise RuntimeError(f"No s'ha pogut llegir el Job ID de Slurm:\n{combined[-1000:]}")
+            raise RuntimeError(f"Could not parse Slurm Job ID:\n{combined[-1000:]}")
     finally:
         try:
             client.close()
@@ -243,6 +387,18 @@ def submit_compss_job(
         result_json_remote=result_json_remote,
         study_type=study_type,
         grid_filename=grid_filename,
+        script_rel_path=script_rel_path,
+        script_args=list(script_args),
+        project_root=project_root,
+        max_machines=max_machines,
+        ram_gb=ram_gb,
+        exec_time_min=exec_time_min,
+        result_json_name=result_json_name,
+        selected_nodes=clean_selected,
+        excluded_nodes=merged_excluded,
+        attempt=attempt,
+        max_retries=max_retries,
+        last_retry_reason=retry_reason,
     )
     meta = {
         "job_id": job_id,
@@ -253,21 +409,85 @@ def submit_compss_job(
         "venv_installed": env_info["venv_installed"],
         "code_synced": env_info["code_synced"],
         "run_dir": run_dir,
+        "attempt": attempt,
+        "max_retries": max_retries,
+        "excluded_nodes": merged_excluded,
     }
     return job, meta
+
+
+def _attempt_failover_retry(
+    job: RemoteJob,
+    faulty_nodes: list[str],
+    reason: str,
+) -> Optional[dict[str, Any]]:
+    """Cancel a node-failed job, exclude the faulty node(s), and resubmit automatically."""
+    if job.project_root is None or not job.script_rel_path:
+        return None
+    if job.attempt > job.max_retries:
+        return None
+
+    try:
+        cancel_compss_job(job)
+    except Exception:
+        pass
+
+    updated_excluded = mark_excluded_nodes(job.host, faulty_nodes)
+    next_attempt = job.attempt + 1
+    retry_msg = (
+        f"{reason}. Excluded {', '.join(faulty_nodes) or 'faulty node'}; "
+        f"retrying on healthy nodes (attempt {next_attempt}/{job.max_retries + 1})."
+    )
+    new_job, meta = submit_compss_job(
+        kind=job.kind,
+        script_rel_path=job.script_rel_path,
+        script_args=job.script_args,
+        label=job.label,
+        grid_filename=job.grid_filename,
+        study_type=job.study_type,
+        project_root=job.project_root,
+        host=job.host,
+        port=job.port,
+        username=job.username,
+        partition=job.partition,
+        max_machines=job.max_machines,
+        cores_per_node=job.cores_per_node,
+        ram_gb=job.ram_gb,
+        exec_time_min=job.exec_time_min,
+        result_json_name=job.result_json_name,
+        selected_nodes=[n for n in job.selected_nodes if n not in set(updated_excluded)],
+        excluded_nodes=updated_excluded,
+        attempt=next_attempt,
+        max_retries=job.max_retries,
+        retry_reason=retry_msg,
+    )
+    return {
+        "status": "running",
+        "slurm_state": f"RETRYING ({next_attempt}/{job.max_retries + 1})",
+        "job_id": new_job.job_id,
+        "elapsed": "0:00",
+        "nodes": str(new_job.num_nodes),
+        "reason": retry_msg,
+        "retry_reason": retry_msg,
+        "excluded_nodes": updated_excluded,
+        "grid": new_job.grid_filename,
+        "info": new_job.label,
+        "new_job": new_job,
+        **meta,
+    }
 
 
 def poll_compss_job(
     job: RemoteJob,
     local_precomputed_dir: Optional[Path] = None,
 ) -> dict[str, Any]:
-    """Poll Slurm status for a running RemoteJob and fetch results once finished."""
+    """Poll Slurm status for a running RemoteJob, auto-retrying on node/master failures."""
     client = open_ssh_client(host=job.host, port=job.port, username=job.username, timeout=12)
     try:
         # 1. Check active Slurm queue
         _, sq_out, _ = run_remote_command(
             client,
-            f"squeue -h -j {shlex.quote(job.job_id)} -o '%T|%M|%D|%R' 2>/dev/null || true",
+            f"squeue -h -j {shlex.quote(job.job_id)} -o '%T|%M|%D|%N|%R' 2>/dev/null || true",
             timeout=15,
         )
         sq_line = sq_out.strip().splitlines()[0] if sq_out.strip() else ""
@@ -276,14 +496,61 @@ def poll_compss_job(
             slurm_state = parts[0] if len(parts) > 0 else "RUNNING"
             elapsed = parts[1] if len(parts) > 1 else ""
             nodes = parts[2] if len(parts) > 2 else str(job.num_nodes)
-            reason = parts[3] if len(parts) > 3 else ""
+            nodelist = parts[3] if len(parts) > 3 else ""
+            reason = parts[4] if len(parts) > 4 else ""
+
+            # Early detection while RUNNING: check if COMPSs hit a node/network startup failure
+            # so we cancel & retry in ~10s instead of waiting until Slurm TIME LIMIT.
+            if slurm_state == "RUNNING" and job.attempt <= job.max_retries:
+                probe_cmd = (
+                    f"ERR_FILE=$(ls -t {shlex.quote(job.run_dir)}/*{shlex.quote(job.job_id)}*.err "
+                    f"{shlex.quote(job.run_dir)}/compss-*.err 2>/dev/null | head -n 1); "
+                    f"RT_FILE=$(ls -t {shlex.quote(job.run_dir)}/.COMPSs/*/runtime.log 2>/dev/null | head -n 1); "
+                    "echo '===ERR==='; [ -n \"$ERR_FILE\" ] && grep -E 'InitNodeException|START_CMD_ERROR|UnresolvedAddressException' \"$ERR_FILE\" 2>/dev/null | head -n 10 || true; "
+                    "echo '===RT==='; [ -n \"$RT_FILE\" ] && grep -E 'UnresolvedAddressException|RemoteAddress:.*<unresolved>' \"$RT_FILE\" 2>/dev/null | head -n 10 || true"
+                )
+                _, probe_out, _ = run_remote_command(client, probe_cmd, timeout=12)
+                err_snip, rt_snip = "", ""
+                if "===ERR===" in probe_out and "===RT===" in probe_out:
+                    _, rest = probe_out.split("===ERR===", 1)
+                    err_snip, rt_snip = rest.split("===RT===", 1)
+                is_fail, faulty, fail_reason = _detect_node_failure(
+                    slurm_state=slurm_state,
+                    err_text=err_snip,
+                    runtime_log=rt_snip,
+                    nodelist=nodelist,
+                )
+                if is_fail:
+                    client.close()
+                    retry_res = _attempt_failover_retry(job, faulty, fail_reason)
+                    if retry_res is not None:
+                        return retry_res
+
+            progress_data = None
+            if job.kind == "contingency_batch":
+                _, prog_out, _ = run_remote_command(
+                    client,
+                    f"cat {shlex.quote(job.run_dir + '/progress.json')} 2>/dev/null || true",
+                    timeout=10,
+                )
+                if prog_out.strip():
+                    try:
+                        progress_data = json.loads(prog_out)
+                    except Exception:
+                        progress_data = None
+
             return {
                 "status": "running",
                 "slurm_state": slurm_state,
                 "job_id": job.job_id,
                 "elapsed": elapsed,
                 "nodes": nodes,
+                "nodelist": nodelist,
                 "reason": reason,
+                "retry_reason": job.last_retry_reason,
+                "attempt": job.attempt,
+                "excluded_nodes": get_excluded_nodes(job.host),
+                "progress": progress_data,
                 "grid": job.grid_filename,
                 "info": job.label,
             }
@@ -291,15 +558,18 @@ def poll_compss_job(
         # 2. Job left squeue -> inspect sacct and logs
         _, sa_out, _ = run_remote_command(
             client,
-            f"sacct -n -P -X -j {shlex.quote(job.job_id)} -o 'State,ExitCode' 2>/dev/null | head -n 1 || true",
+            f"sacct -n -P -X -j {shlex.quote(job.job_id)} -o 'State,ExitCode,NodeList' 2>/dev/null | head -n 1 || true",
             timeout=15,
         )
         sa_line = sa_out.strip()
         slurm_state = "COMPLETED"
         exit_code = 0
+        nodelist = ""
         if sa_line and "|" in sa_line:
-            st_raw, ec_raw = sa_line.split("|", 1)
-            slurm_state = st_raw.strip().split()[0].upper()
+            sa_parts = sa_line.split("|")
+            slurm_state = sa_parts[0].strip().split()[0].upper()
+            ec_raw = sa_parts[1] if len(sa_parts) > 1 else "0:0"
+            nodelist = sa_parts[2].strip() if len(sa_parts) > 2 else ""
             if slurm_state in ("PENDING", "RUNNING", "COMPLETING", "CONFIGURING", "STAGE_OUT"):
                 return {
                     "status": "running",
@@ -307,7 +577,11 @@ def poll_compss_job(
                     "job_id": job.job_id,
                     "elapsed": "",
                     "nodes": str(job.num_nodes),
+                    "nodelist": nodelist,
                     "reason": "",
+                    "retry_reason": job.last_retry_reason,
+                    "attempt": job.attempt,
+                    "excluded_nodes": get_excluded_nodes(job.host),
                     "grid": job.grid_filename,
                     "info": job.label,
                 }
@@ -316,24 +590,45 @@ def poll_compss_job(
             except ValueError:
                 exit_code = 0 if slurm_state == "COMPLETED" else 1
 
-        # Read remote stdout / stderr logs
+        # Read remote stdout / stderr / runtime logs
         log_cmd = (
             f"OUT_FILE=$(ls -t {shlex.quote(job.run_dir)}/*{shlex.quote(job.job_id)}*.out "
-            f"{shlex.quote(job.run_dir)}/compss-*.out 2>/dev/null | head -n 1); "
+            f"{shlex.quote(job.run_dir)}/compss-*.out {shlex.quote(job.run_dir)}/sbatch-*.out 2>/dev/null | head -n 1); "
             f"ERR_FILE=$(ls -t {shlex.quote(job.run_dir)}/*{shlex.quote(job.job_id)}*.err "
-            f"{shlex.quote(job.run_dir)}/compss-*.err 2>/dev/null | head -n 1); "
+            f"{shlex.quote(job.run_dir)}/compss-*.err {shlex.quote(job.run_dir)}/sbatch-*.err 2>/dev/null | head -n 1); "
+            f"RT_FILE=$(ls -t {shlex.quote(job.run_dir)}/.COMPSs/*/runtime.log 2>/dev/null | head -n 1); "
             "echo '===STDOUT==='; [ -n \"$OUT_FILE\" ] && tail -n 120 \"$OUT_FILE\" 2>/dev/null || true; "
-            "echo '===STDERR==='; [ -n \"$ERR_FILE\" ] && tail -n 120 \"$ERR_FILE\" 2>/dev/null || true"
+            "echo '===STDERR==='; [ -n \"$ERR_FILE\" ] && tail -n 120 \"$ERR_FILE\" 2>/dev/null || true; "
+            "echo '===RT==='; [ -n \"$RT_FILE\" ] && grep -E 'UnresolvedAddressException|RemoteAddress:.*<unresolved>|InitNodeException' \"$RT_FILE\" 2>/dev/null | head -n 10 || true"
         )
         _, log_out, _ = run_remote_command(client, log_cmd, timeout=20)
-        stdout_txt, stderr_txt = "", ""
+        stdout_txt, stderr_txt, rt_txt = "", "", ""
         if "===STDOUT===" in log_out and "===STDERR===" in log_out:
             _, rest = log_out.split("===STDOUT===", 1)
-            stdout_txt, stderr_txt = rest.split("===STDERR===", 1)
+            stdout_txt, rest2 = rest.split("===STDERR===", 1)
+            if "===RT===" in rest2:
+                stderr_txt, rt_txt = rest2.split("===RT===", 1)
+            else:
+                stderr_txt = rest2
             stdout_txt = stdout_txt.strip()
             stderr_txt = stderr_txt.strip()
+            rt_txt = rt_txt.strip()
 
         succeeded = slurm_state == "COMPLETED" and exit_code == 0
+
+        # Post-failure failover retry if a node/master crashed before our RUNNING probe caught it
+        if not succeeded and job.attempt <= job.max_retries:
+            is_fail, faulty, fail_reason = _detect_node_failure(
+                slurm_state=slurm_state,
+                err_text=stderr_txt,
+                runtime_log=rt_txt,
+                nodelist=nodelist,
+            )
+            if is_fail:
+                client.close()
+                retry_res = _attempt_failover_retry(job, faulty, fail_reason)
+                if retry_res is not None:
+                    return retry_res
 
         # 3. Download result artifacts
         downloaded_file = None
@@ -352,7 +647,6 @@ def poll_compss_job(
                     parsed_data = None
 
         if parsed_data is None and job.kind in ("contingency", "contingency_batch") and succeeded:
-            # Fallback: try extracting JSON from stdout
             for m in re.finditer(r"\{.*\}", stdout_txt, re.DOTALL):
                 try:
                     cand = json.loads(m.group(0))
@@ -363,7 +657,6 @@ def poll_compss_job(
                     continue
 
         if job.kind == "simulation" and succeeded and local_precomputed_dir is not None:
-            # Check job-local run_dir/precomputed_builds first, then shared app precomputed_builds
             run_precomp = f"{job.run_dir}/precomputed_builds"
             remote_precomp = f"{job.remote_app}/src/TensyGridEngine/precomputed_builds"
             _, newest_out, _ = run_remote_command(
@@ -389,11 +682,272 @@ def poll_compss_job(
             "returncode": exit_code,
             "grid": job.grid_filename,
             "info": job.label,
+            "attempt": job.attempt,
+            "retry_reason": job.last_retry_reason,
+            "excluded_nodes": get_excluded_nodes(job.host),
             "downloaded_result": downloaded_file,
             "data": parsed_data,
             "stdout": stdout_txt[-2500:],
             "stderr": stderr_txt[-2500:],
         }
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def recommend_single_node_cores(
+    grid_path: Path,
+    available_nodes: list[dict[str, Any]],
+    user_cores: int = 4,
+    max_cores_cap: int = 30,
+) -> int:
+    """Choose recommended CPU cores (4..30) for single-node Run Analysis based on grid size and cluster availability."""
+    try:
+        size_mb = grid_path.stat().st_size / (1024.0 * 1024.0)
+    except OSError:
+        size_mb = 0.0
+
+    if size_mb < 5.0:
+        desired = max(4, user_cores)
+    elif size_mb < 35.0:
+        desired = max(8, user_cores)
+    else:
+        desired = max(16, user_cores)
+    desired = min(desired, max_cores_cap)
+
+    idle_caps = [
+        int(n.get("cpus_idle", 0))
+        for n in available_nodes
+        if n.get("available") and int(n.get("cpus_idle", 0)) > 0
+    ]
+    if idle_caps:
+        max_avail = max(idle_caps)
+        return max(1, min(desired, max_avail, max_cores_cap))
+    return max(1, min(desired, max_cores_cap))
+
+
+def submit_sbatch_job(
+    *,
+    kind: str,
+    script_rel_path: str,
+    script_args: list[str],
+    label: str,
+    grid_filename: str,
+    study_type: str,
+    project_root: Path,
+    host: str,
+    port: int,
+    username: str,
+    partition: str = "all",
+    cores_per_node: int = 4,
+    ram_gb: int = 12,
+    exec_time_min: int = 30,
+    result_json_name: Optional[str] = None,
+    selected_nodes: Optional[list[str]] = None,
+    excluded_nodes: Optional[list[str]] = None,
+    auto_scale_cores: bool = True,
+) -> tuple[RemoteJob, dict[str, Any]]:
+    """Submit a fast single-node job directly via Slurm sbatch (no COMPSs JVM/NIO overhead)."""
+    env_info = ensure_remote_env(
+        host=host,
+        port=port,
+        username=username,
+        project_root=project_root,
+        grid_filename=grid_filename,
+    )
+    merged_excluded = sorted(set(get_excluded_nodes(host)) | set(excluded_nodes or []))
+    excl_set = set(merged_excluded)
+    clean_selected = [
+        n.strip() for n in (selected_nodes or [])
+        if n and n.strip() and n.strip() not in excl_set
+    ]
+
+    chosen_cores = max(1, min(int(cores_per_node), 30))
+    safe_ram_mb = max(2048, int(ram_gb) * 1024)
+    ram_note = None
+    try:
+        info = inspect_cluster(
+            host=host,
+            port=port,
+            username=username,
+            partition=partition,
+            requested_cores=chosen_cores,
+            requested_ram_gb=ram_gb,
+        )
+        safe_ram_mb = info["summary"]["effective_ram_mb"]
+        ram_note = info["summary"]["ram_adjustment_note"]
+        eligible_nodes = [n for n in info["nodes"] if n["name"] not in excl_set]
+        if clean_selected:
+            sel_set = set(clean_selected)
+            eligible_nodes = [n for n in eligible_nodes if n["name"] in sel_set] or eligible_nodes
+        if auto_scale_cores:
+            grid_path = project_root / "Grids_and_profiles" / "grids" / grid_filename
+            chosen_cores = recommend_single_node_cores(
+                grid_path=grid_path,
+                available_nodes=eligible_nodes,
+                user_cores=chosen_cores,
+                max_cores_cap=30,
+            )
+    except Exception:
+        pass
+
+    remote_base = env_info["remote_base"]
+    remote_venv = env_info["remote_venv"]
+    remote_app = env_info["remote_app"]
+    stamp = f"{kind}_{int(time.time())}_sbatch"
+    run_dir = f"{remote_base}/runs/{stamp}"
+    remote_script = f"{remote_app}/src/TensyGridEngine/{script_rel_path}"
+    result_json_remote = f"{run_dir}/{result_json_name}" if result_json_name else None
+
+    full_args = list(script_args)
+    if result_json_remote:
+        full_args.extend(["--output-json", result_json_remote])
+
+    python_bin = f"{remote_venv}/bin/python3"
+    py_path = f"{remote_app}/src:{remote_app}/src/TensyGridEngine"
+    quoted_args = " ".join(shlex.quote(a) for a in full_args)
+    hours = max(0, int(exec_time_min) // 60)
+    mins = max(1, int(exec_time_min) % 60)
+    time_limit = f"{hours:02d}:{mins:02d}:00"
+    job_name = f"tg-{kind[:6]}"
+
+    nodelist_line = f"#SBATCH --nodelist={clean_selected[0]}\n" if len(clean_selected) == 1 else ""
+    exclude_line = f"#SBATCH --exclude={','.join(merged_excluded)}\n" if merged_excluded else ""
+
+    sbatch_script = (
+        "#!/bin/bash\n"
+        f"#SBATCH --job-name={job_name}\n"
+        f"#SBATCH --partition={partition}\n"
+        "#SBATCH --nodes=1\n"
+        "#SBATCH --ntasks=1\n"
+        f"#SBATCH --cpus-per-task={int(chosen_cores)}\n"
+        f"#SBATCH --mem={int(safe_ram_mb)}M\n"
+        f"#SBATCH --time={time_limit}\n"
+        f"#SBATCH --output={run_dir}/sbatch-%j.out\n"
+        f"#SBATCH --error={run_dir}/sbatch-%j.err\n"
+        f"{nodelist_line}"
+        f"{exclude_line}"
+        "\n"
+        f"cd {shlex.quote(run_dir)}\n"
+        f"export PYTHONPATH={shlex.quote(py_path)}\n"
+        f"export TENSYGRID_PROJECT_ROOT={shlex.quote(remote_app)}\n"
+        "export TENSYGRID_USE_COMPSS=0\n"
+        "export MPLBACKEND=Agg\n"
+        "export QT_QPA_PLATFORM=offscreen\n"
+        f"export OMP_NUM_THREADS={int(chosen_cores)}\n"
+        f"export OPENBLAS_NUM_THREADS={int(chosen_cores)}\n"
+        f"exec {shlex.quote(python_bin)} {shlex.quote(remote_script)} {quoted_args}\n"
+    )
+    sbatch_path = f"{run_dir}/run.sbatch"
+
+    client = open_ssh_client(host=host, port=port, username=username, timeout=15)
+    try:
+        run_remote_command(client, f"mkdir -p {shlex.quote(run_dir)}", timeout=15)
+        sftp = client.open_sftp()
+        try:
+            with sftp.file(sbatch_path, "w") as f:
+                f.write(sbatch_script)
+        finally:
+            sftp.close()
+        rc, out, err = run_remote_command(client, f"sbatch {shlex.quote(sbatch_path)}", timeout=30)
+        combined = f"{out}\n{err}".strip()
+        if rc != 0:
+            raise RuntimeError(f"sbatch failed (rc={rc}):\n{combined[-1500:]}")
+        job_id = _parse_slurm_job_id(combined)
+        if not job_id:
+            raise RuntimeError(f"Could not parse Slurm Job ID from sbatch:\n{combined[-1000:]}")
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+    job = RemoteJob(
+        job_id=job_id,
+        kind=kind,
+        host=host,
+        port=port,
+        username=username,
+        partition=partition,
+        run_dir=run_dir,
+        remote_app=remote_app,
+        label=label,
+        num_nodes=1,
+        cores_per_node=chosen_cores,
+        node_memory_mb=safe_ram_mb,
+        result_json_remote=result_json_remote,
+        study_type=study_type,
+        grid_filename=grid_filename,
+        script_rel_path=script_rel_path,
+        script_args=list(script_args),
+        project_root=project_root,
+        max_machines=1,
+        ram_gb=ram_gb,
+        exec_time_min=exec_time_min,
+        result_json_name=result_json_name,
+        selected_nodes=clean_selected[:1],
+        excluded_nodes=merged_excluded,
+        attempt=1,
+        max_retries=1,
+    )
+    meta = {
+        "job_id": job_id,
+        "engine": "sbatch",
+        "num_nodes": 1,
+        "cores_per_node": chosen_cores,
+        "node_memory_mb": safe_ram_mb,
+        "ram_adjustment_note": ram_note,
+        "venv_installed": env_info["venv_installed"],
+        "code_synced": env_info["code_synced"],
+        "run_dir": run_dir,
+    }
+    return job, meta
+
+
+def prioritize_remote_contingency(job: RemoteJob, element_id: str) -> list[str]:
+    """Append an element_id to $RUN_DIR/priority.json on the cluster so the master dispatches it next."""
+    prio_path = f"{job.run_dir}/priority.json"
+    client = open_ssh_client(host=job.host, port=job.port, username=job.username, timeout=10)
+    try:
+        _, cur_txt, _ = run_remote_command(client, f"cat {shlex.quote(prio_path)} 2>/dev/null || echo '[]'", timeout=10)
+        try:
+            items = json.loads(cur_txt)
+            if not isinstance(items, list):
+                items = []
+        except Exception:
+            items = []
+        if element_id not in items:
+            items.insert(0, element_id)
+        tmp_path = f"{prio_path}.tmp"
+        sftp = client.open_sftp()
+        try:
+            with sftp.file(tmp_path, "w") as f:
+                f.write(json.dumps(items))
+        finally:
+            sftp.close()
+        run_remote_command(client, f"mv -f {shlex.quote(tmp_path)} {shlex.quote(prio_path)}", timeout=10)
+        return items
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def read_remote_partial_contingency(job: RemoteJob, element_id: str) -> Optional[dict[str, Any]]:
+    """Read a completed individual contingency detail JSON from $RUN_DIR/partial/<element_id>.json."""
+    safe_id = re.sub(r"[^A-Za-z0-9._-]", "", element_id)
+    partial_path = f"{job.run_dir}/partial/{safe_id}.json"
+    client = open_ssh_client(host=job.host, port=job.port, username=job.username, timeout=10)
+    try:
+        _, out, _ = run_remote_command(client, f"cat {shlex.quote(partial_path)} 2>/dev/null || true", timeout=15)
+        if not out.strip():
+            return None
+        return json.loads(out)
+    except Exception:
+        return None
     finally:
         try:
             client.close()

@@ -13,9 +13,15 @@ from .remote_env import check_remote_env, ensure_remote_env
 from .compss_runner import (
     RemoteJob,
     cancel_compss_job,
+    clear_excluded_nodes,
     generate_gos_xml,
+    get_excluded_nodes,
+    mark_excluded_nodes,
     poll_compss_job,
+    prioritize_remote_contingency,
+    read_remote_partial_contingency,
     submit_compss_job,
+    submit_sbatch_job,
 )
 
 __all__ = [
@@ -31,7 +37,13 @@ __all__ = [
     "ensure_remote_env",
     "RemoteJob",
     "submit_compss_job",
+    "submit_sbatch_job",
     "poll_compss_job",
     "cancel_compss_job",
     "generate_gos_xml",
+    "get_excluded_nodes",
+    "mark_excluded_nodes",
+    "clear_excluded_nodes",
+    "prioritize_remote_contingency",
+    "read_remote_partial_contingency",
 ]

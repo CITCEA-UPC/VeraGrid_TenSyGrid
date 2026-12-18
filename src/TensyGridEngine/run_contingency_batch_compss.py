@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
-"""Parallel N-1 contingency scan powered by PyCOMPSs (with seamless local fallback).
+"""Streaming parallel N-1 contingency scan with PyCOMPSs and live priority queue.
 
-Dispatches every active element (generators, lines, 2-winding transformers) as an
-independent ``@compss_task(returns=1)`` so COMPSs distributes the entire N-1 study
-across all allocated Slurm compute nodes and cores.
+Features:
+- Dispatches N-1 contingencies (generators, lines, 2-winding transformers) across
+  COMPSs workers in a sliding concurrency window so all cluster cores stay busy
+  while still allowing the user to prioritize queued contingencies in real time.
+- Writes incremental progress to ``<progress_dir>/progress.json`` and full
+  per-contingency payloads (eigenvalues, critical modes, grid info) to
+  ``<progress_dir>/partial/<element_id>.json`` so the GUI can display results as
+  they arrive and open any completed contingency in the Inspect view.
+- Reads ``<progress_dir>/priority.json`` before dispatching each next task so
+  prioritized elements jump immediately to the front of the queue.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import sys
 import time
@@ -18,8 +26,11 @@ from typing import Any
 
 import numpy as np
 
-import os
-project_base = Path(os.environ["TENSYGRID_PROJECT_ROOT"]) if os.environ.get("TENSYGRID_PROJECT_ROOT") else Path(__file__).resolve().parents[2]
+project_base = (
+    Path(os.environ["TENSYGRID_PROJECT_ROOT"])
+    if os.environ.get("TENSYGRID_PROJECT_ROOT")
+    else Path(__file__).resolve().parents[2]
+)
 src_path = project_base / "src"
 tensygrid_path = Path(__file__).resolve().parent
 for p in (str(src_path), str(tensygrid_path)):
@@ -45,8 +56,9 @@ def evaluate_single_contingency(
     element_id: str,
     element_name: str,
     study_type: str,
+    partial_dir_str: str = "",
 ) -> dict[str, Any]:
-    """Run one N-1 contingency on a COMPSs worker (or locally)."""
+    """Run one N-1 contingency on a COMPSs worker (or locally) and write its full detail JSON."""
     t0 = time.perf_counter()
     worker = socket.gethostname().split(".")[0]
     is_emt = study_type in ("EMT", "EMT_FAST")
@@ -76,9 +88,11 @@ def evaluate_single_contingency(
 
         if is_emt:
             res = emt_main.run_emt_small_signal_analysis(grid, fast=is_fast)
+            pf_matrix = res["results"].participation_factors
         else:
             set_models(grid)
             res = run_small_signal_analysis(grid)
+            pf_matrix = res["participation_factors"]
 
         eigenvalues = res["eigenvalues"]
         margin = float(res["margin"]) if res.get("margin") is not None else float("nan")
@@ -95,14 +109,123 @@ def evaluate_single_contingency(
                 status = "UNSTABLE"
 
         min_im = 1.0e-9 if is_emt else 0.1
+        eigenvalues_list = [
+            {"re": float(np.real(ev)), "im": float(np.imag(ev))}
+            for ev in eigenvalues
+        ]
+
+        problem = res["problem"]
+        var_to_device: dict[int, str] = {}
+        get_device_vars_dict = getattr(problem, "get_device_vars_dict", None)
+        if get_device_vars_dict is not None:
+            for dev, var_list in get_device_vars_dict().items():
+                dev_name = dev.name if hasattr(dev, "name") else type(dev).__name__
+                for var in var_list:
+                    var_to_device[var.uid] = dev_name
+
+        if is_emt:
+            base_state_vars = list(problem.get_state_vars())
+            diff_vars = list(problem.get_diff_vars())
+            stat_names = [
+                str(name) for name in getattr(res["results"], "stat_vars_array", [])
+            ]
+            if len(stat_names) == len(base_state_vars) + len(diff_vars):
+                state_vars = base_state_vars + diff_vars
+            elif len(stat_names) == len(base_state_vars):
+                state_vars = base_state_vars
+            else:
+                state_vars = base_state_vars[:len(stat_names)] or base_state_vars
+            state_var_names = (
+                stat_names if len(stat_names) == len(state_vars)
+                else [str(v.name) if hasattr(v, "name") else f"state_{i}" for i, v in enumerate(state_vars)]
+            )
+        else:
+            state_vars = list(problem.state_and_algebraic_vars)
+            state_var_names = [
+                str(v.name) if hasattr(v, "name") else f"state_{i}"
+                for i, v in enumerate(state_vars)
+            ]
+
+        critical_modes = []
         worst_damping = None
-        for ev in eigenvalues:
+        for i, ev in enumerate(eigenvalues):
             re_, im_ = float(np.real(ev)), float(np.imag(ev))
             if abs(im_) <= min_im:
                 continue
-            d = _damping(re_, im_)
-            if worst_damping is None or d < worst_damping:
-                worst_damping = d
+            damping = _damping(re_, im_)
+            if worst_damping is None or damping < worst_damping:
+                worst_damping = damping
+
+            participation = []
+            if pf_matrix is not None and pf_matrix.ndim == 2 and i < pf_matrix.shape[1]:
+                pf_col = pf_matrix[:, i]
+                for j, var_name in enumerate(state_var_names):
+                    if j < len(pf_col):
+                        v = state_vars[j]
+                        participation.append({
+                            "variable": str(var_name),
+                            "device": var_to_device.get(getattr(v, "uid", None), ""),
+                            "value": float(pf_col[j]),
+                        })
+            top_participation = sorted(participation, key=lambda x: abs(x["value"]), reverse=True)[:5]
+            critical_modes.append({
+                "mode": i,
+                "re": re_,
+                "im": im_,
+                "damping": damping,
+                "freq_hz": _freq_hz(im_),
+                "critical": bool(abs(damping) < 0.05),
+                "participation_factors": top_participation,
+            })
+        critical_modes.sort(key=lambda m: m["damping"])
+
+        elapsed = round(time.perf_counter() - t0, 3)
+
+        # Write full detail JSON for instant "Inspect" in GUI
+        if partial_dir_str:
+            try:
+                pdir = Path(partial_dir_str)
+                pdir.mkdir(parents=True, exist_ok=True)
+                detail_payload = {
+                    "grid_name": grid_filename,
+                    "study": study_type,
+                    "contingency_type": contingency_type,
+                    "element_id": element_id,
+                    "element_name": element_name,
+                    "build_type": res.get("build_type") if is_emt else None,
+                    "solver": res.get("solver") if is_emt else None,
+                    "stable": stable,
+                    "status": status,
+                    "margin": margin if np.isfinite(margin) else None,
+                    "margin_definition": res.get("margin_definition", "max_real_part" if is_emt else None),
+                    "unstable_threshold": res.get("unstable_threshold"),
+                    "period": res.get("period"),
+                    "has_zero_eigenvalue": res.get("has_zero_eigenvalue", False) if is_emt else False,
+                    "zero_eigenvalues": res.get("zero_eigenvalues", []) if is_emt else [],
+                    "warnings": res.get("warnings", []) if is_emt else [],
+                    "n_eigenvalues": len(eigenvalues),
+                    "n_state_vars": (
+                        problem.get_states_number() + problem.get_diff_var_number()
+                        if is_emt else len(problem.get_x0())
+                    ),
+                    "eigenvalues": eigenvalues_list,
+                    "critical_modes": critical_modes[:10],
+                    "grid_info": {
+                        "n_buses": len(list(grid.buses)),
+                        "n_generators": len([g for g in grid.generators if g.active]),
+                        "n_lines": len([l for l in grid.lines if l.active]),
+                        "n_loads": len(list(grid.loads)),
+                        "n_transformers": len(list(grid.transformers2w)),
+                    },
+                    "worker": worker,
+                    "elapsed_seconds": elapsed,
+                }
+                tmp = pdir / f"{element_id}.json.tmp"
+                dst = pdir / f"{element_id}.json"
+                tmp.write_text(json.dumps(detail_payload), encoding="utf-8")
+                tmp.replace(dst)
+            except Exception:
+                pass
 
         return {
             "contingency_type": contingency_type,
@@ -113,8 +236,9 @@ def evaluate_single_contingency(
             "margin": margin if np.isfinite(margin) else None,
             "worst_damping": worst_damping,
             "n_eigenvalues": len(eigenvalues),
-            "elapsed_seconds": round(time.perf_counter() - t0, 3),
+            "elapsed_seconds": elapsed,
             "worker": worker,
+            "has_detail": bool(partial_dir_str),
             "error": None,
         }
     except Exception as exc:
@@ -129,12 +253,13 @@ def evaluate_single_contingency(
             "n_eigenvalues": 0,
             "elapsed_seconds": round(time.perf_counter() - t0, 3),
             "worker": worker,
+            "has_detail": False,
             "error": str(exc),
         }
 
 
-def _enumerate_contingencies(grid_filename: str, study_type: str, types: list[str]) -> list[tuple[str, str, str]]:
-    """Return list of (contingency_type, element_id, element_name) for active elements."""
+def _enumerate_contingencies(grid_filename: str, study_type: str, types: list[str]) -> list[dict[str, str]]:
+    """Return list of {contingency_type, element_id, element_name} for active elements."""
     if study_type in ("EMT", "EMT_FAST"):
         import small_signal_analysis_main_emt as emt_main
         grid = emt_main.load_grid(grid_filename)
@@ -142,24 +267,113 @@ def _enumerate_contingencies(grid_filename: str, study_type: str, types: list[st
         from small_signal_analysis_main import load_grid
         grid = load_grid(grid_filename)
 
-    items: list[tuple[str, str, str]] = []
+    items: list[dict[str, str]] = []
     if "generator" in types:
         for i, g in enumerate(grid.generators):
             if getattr(g, "active", True):
-                items.append(("generator", f"gen_{i}", getattr(g, "name", f"Gen {i}")))
+                items.append({
+                    "contingency_type": "generator",
+                    "element_id": f"gen_{i}",
+                    "element_name": getattr(g, "name", f"Gen {i}"),
+                })
     if "line" in types:
         for i, l in enumerate(grid.lines):
             if getattr(l, "active", True):
-                items.append(("line", f"line_{i}", getattr(l, "name", f"Line {i}")))
+                items.append({
+                    "contingency_type": "line",
+                    "element_id": f"line_{i}",
+                    "element_name": getattr(l, "name", f"Line {i}"),
+                })
     if "transformer" in types:
         for i, tr in enumerate(grid.transformers2w):
             if getattr(tr, "active", True):
-                items.append(("transformer", f"transformer_{i}", getattr(tr, "name", f"Trafo {i}")))
+                items.append({
+                    "contingency_type": "transformer",
+                    "element_id": f"transformer_{i}",
+                    "element_name": getattr(tr, "name", f"Trafo {i}"),
+                })
     return items
 
 
+def _read_priority_list(priority_file: Path) -> list[str]:
+    if not priority_file.exists():
+        return []
+    try:
+        data = json.loads(priority_file.read_text(encoding="utf-8"))
+        return [str(x) for x in data] if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _pop_next_item(pending: list[dict[str, str]], priority_ids: list[str]) -> dict[str, str]:
+    """Pop the highest-priority item from pending if any match priority_ids, else FIFO."""
+    for pid in priority_ids:
+        for idx, item in enumerate(pending):
+            if item["element_id"] == pid:
+                return pending.pop(idx)
+    return pending.pop(0)
+
+
+def _write_progress(
+    progress_file: Path,
+    *,
+    grid_name: str,
+    study: str,
+    total: int,
+    completed: list[dict[str, Any]],
+    running_items: list[dict[str, str]],
+    pending_items: list[dict[str, str]],
+    priority_ids: list[str],
+    t_start: float,
+) -> dict[str, Any]:
+    severity_rank = {"UNSTABLE": 0, "ERROR": 1, "MARGINAL": 2, "STABLE": 3}
+    sorted_done = sorted(
+        completed,
+        key=lambda r: (
+            severity_rank.get(r["status"], 4),
+            -(r["margin"] if r["margin"] is not None else -1e9),
+        ),
+    )
+    prio_set = set(priority_ids)
+    # Order queued items with prioritized ones first
+    ordered_pending = sorted(
+        pending_items,
+        key=lambda it: (0 if it["element_id"] in prio_set else 1),
+    )
+
+    workers_used = sorted({r["worker"] for r in sorted_done if r.get("worker")})
+    payload = {
+        "grid_name": grid_name,
+        "study": study,
+        "compss_active": is_compss_active(),
+        "total_contingencies": total,
+        "completed_count": len(sorted_done),
+        "running_count": len(running_items),
+        "queued_count": len(ordered_pending),
+        "unstable_count": sum(1 for r in sorted_done if r["status"] == "UNSTABLE"),
+        "marginal_count": sum(1 for r in sorted_done if r["status"] == "MARGINAL"),
+        "stable_count": sum(1 for r in sorted_done if r["status"] == "STABLE"),
+        "error_count": sum(1 for r in sorted_done if r["status"] == "ERROR"),
+        "workers_used": workers_used,
+        "elapsed_seconds": round(time.perf_counter() - t_start, 3),
+        "contingencies": sorted_done,
+        "running_items": running_items,
+        "queued_items": ordered_pending,
+        "priority_ids": [p for p in priority_ids if any(it["element_id"] == p for it in ordered_pending)],
+    }
+
+    try:
+        progress_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = progress_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.replace(progress_file)
+    except Exception:
+        pass
+    return payload
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Parallel N-1 contingency scan with PyCOMPSs")
+    parser = argparse.ArgumentParser(description="Streaming parallel N-1 contingency scan with PyCOMPSs")
     parser.add_argument("--grid", required=True, help="Grid filename in Grids_and_profiles/grids")
     parser.add_argument("--study", default="RMS", type=str.upper, choices=["RMS", "EMT", "EMT_FAST"])
     parser.add_argument(
@@ -167,43 +381,115 @@ def main() -> None:
         default="generator,line,transformer",
         help="Comma-separated element types to include",
     )
-    parser.add_argument("--output-json", default=None, help="Path to write JSON summary")
+    parser.add_argument("--output-json", default=None, help="Path to write final JSON summary")
+    parser.add_argument("--progress-dir", default=None, help="Directory for progress.json, priority.json, and partial/")
+    parser.add_argument("--window", type=int, default=0, help="Max concurrent in-flight tasks per wave (0 = auto)")
     args = parser.parse_args()
 
     t_start = time.perf_counter()
     selected_types = [t.strip().lower() for t in args.types.split(",") if t.strip()]
-    items = _enumerate_contingencies(args.grid, args.study, selected_types)
+    all_items = _enumerate_contingencies(args.grid, args.study, selected_types)
+    total = len(all_items)
 
-    futures = [
-        evaluate_single_contingency(args.grid, ctype, eid, ename, args.study)
-        for ctype, eid, ename in items
-    ]
-    results = [compss_wait_on(fut) for fut in futures]
+    if args.progress_dir:
+        prog_dir = Path(args.progress_dir)
+    elif args.output_json:
+        prog_dir = Path(args.output_json).parent
+    else:
+        prog_dir = Path.cwd()
+    prog_dir.mkdir(parents=True, exist_ok=True)
+    partial_dir = prog_dir / "partial"
+    partial_dir.mkdir(parents=True, exist_ok=True)
+    progress_file = prog_dir / "progress.json"
+    priority_file = prog_dir / "priority.json"
 
-    severity_rank = {"UNSTABLE": 0, "ERROR": 1, "MARGINAL": 2, "STABLE": 3}
-    results.sort(
-        key=lambda r: (
-            severity_rank.get(r["status"], 4),
-            -(r["margin"] if r["margin"] is not None else -1e9),
-        )
+    # Determine concurrency wave size:
+    # - Local mode: 1 at a time so progress.json and priority.json update after every single contingency.
+    # - COMPSs mode: wave sized to saturate worker cores while still checking priority.json between waves.
+    if args.window > 0:
+        wave_size = args.window
+    elif is_compss_active():
+        wave_size = max(4, min(16, total))
+    else:
+        wave_size = 1
+
+    pending = list(all_items)
+    completed: list[dict[str, Any]] = []
+
+    # Publish initial full queue immediately (second 0)
+    _write_progress(
+        progress_file,
+        grid_name=args.grid,
+        study=args.study,
+        total=total,
+        completed=completed,
+        running_items=[],
+        pending_items=pending,
+        priority_ids=_read_priority_list(priority_file),
+        t_start=t_start,
     )
 
-    workers_used = sorted({r["worker"] for r in results if r.get("worker")})
-    payload = {
-        "grid_name": args.grid,
-        "study": args.study,
-        "compss_active": is_compss_active(),
-        "total_contingencies": len(results),
-        "unstable_count": sum(1 for r in results if r["status"] == "UNSTABLE"),
-        "marginal_count": sum(1 for r in results if r["status"] == "MARGINAL"),
-        "stable_count": sum(1 for r in results if r["status"] == "STABLE"),
-        "error_count": sum(1 for r in results if r["status"] == "ERROR"),
-        "workers_used": workers_used,
-        "elapsed_seconds": round(time.perf_counter() - t_start, 3),
-        "contingencies": results,
-    }
+    while pending:
+        priority_ids = _read_priority_list(priority_file)
+        batch_items: list[dict[str, str]] = []
+        while pending and len(batch_items) < wave_size:
+            batch_items.append(_pop_next_item(pending, priority_ids))
 
-    text = json.dumps(payload)
+        _write_progress(
+            progress_file,
+            grid_name=args.grid,
+            study=args.study,
+            total=total,
+            completed=completed,
+            running_items=batch_items,
+            pending_items=pending,
+            priority_ids=priority_ids,
+            t_start=t_start,
+        )
+
+        futures = [
+            evaluate_single_contingency(
+                args.grid,
+                it["contingency_type"],
+                it["element_id"],
+                it["element_name"],
+                args.study,
+                str(partial_dir),
+            )
+            for it in batch_items
+        ]
+        for fut in futures:
+            res = compss_wait_on(fut)
+            completed.append(res)
+            remaining_running = [
+                it for it in batch_items
+                if not any(c["element_id"] == it["element_id"] for c in completed)
+            ]
+            _write_progress(
+                progress_file,
+                grid_name=args.grid,
+                study=args.study,
+                total=total,
+                completed=completed,
+                running_items=remaining_running,
+                pending_items=pending,
+                priority_ids=_read_priority_list(priority_file),
+                t_start=t_start,
+            )
+
+    final_payload = _write_progress(
+        progress_file,
+        grid_name=args.grid,
+        study=args.study,
+        total=total,
+        completed=completed,
+        running_items=[],
+        pending_items=[],
+        priority_ids=[],
+        t_start=t_start,
+    )
+
+    text = json.dumps(final_payload)
     if args.output_json:
         Path(args.output_json).write_text(text, encoding="utf-8")
     print(text)

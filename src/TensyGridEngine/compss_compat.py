@@ -19,10 +19,18 @@ def _is_runtime_active() -> bool:
     if os.environ.get("TENSYGRID_USE_COMPSS", "0") != "1":
         return False
     try:
-        from pycompss.util.context import in_pycompss
-        return bool(in_pycompss())
+        import pycompss.api.task  # type: ignore[import-not-found]
     except Exception:
         return False
+    try:
+        from pycompss.util import context as _ctx  # type: ignore[import-not-found]
+        if hasattr(_ctx, "in_pycompss"):
+            return bool(_ctx.in_pycompss())
+        if hasattr(_ctx, "in_master") and hasattr(_ctx, "in_worker"):
+            return bool(_ctx.in_master() or _ctx.in_worker())
+    except Exception:
+        pass
+    return True
 
 
 _COMPSS_ACTIVE = _is_runtime_active()

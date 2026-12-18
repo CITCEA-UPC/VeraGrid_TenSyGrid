@@ -66,9 +66,9 @@ def inspect_cluster(
     host: str,
     port: int,
     username: str,
-    partition: str = "dops",
+    partition: str = "all",
     requested_cores: int = 4,
-    requested_ram_gb: int = 16,
+    requested_ram_gb: int = 12,
 ) -> dict[str, Any]:
     """Query Slurm via SSH to retrieve live node availability and user jobs."""
     client = open_ssh_client(host=host, port=port, username=username, timeout=12)

@@ -20,7 +20,7 @@ class ClusterConnectionConfig:
     host: str = "iocex.upc.edu"
     port: int = 1022
     username: str = ""
-    partition: str = "dops"
+    partition: str = "all"
 
 
 def _ssh_dir() -> Path:

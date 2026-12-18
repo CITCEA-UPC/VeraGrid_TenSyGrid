@@ -891,6 +891,16 @@
       background: rgba(239, 68, 68, 0.2);
       color: #991b1b;
     }
+    .node-chip.excluded {
+      border-color: #eab308;
+      background: rgba(234, 179, 8, 0.14);
+      color: #854d0e;
+      cursor: not-allowed;
+    }
+    .node-chip.excluded .node-chip-badge {
+      background: rgba(234, 179, 8, 0.3);
+      color: #854d0e;
+    }
     .cluster-note {
       margin-top: 8px;
       font-size: 12px;
@@ -953,7 +963,7 @@
             </div>
             <div class="cluster-field">
               <label for="cluster-partition">Slurm Partition</label>
-              <input id="cluster-partition" type="text" value="dops" onchange="saveClusterConfig()">
+              <input id="cluster-partition" type="text" value="all" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field">
               <label for="cluster-max-machines">Max Machines</label>
@@ -961,15 +971,15 @@
             </div>
             <div class="cluster-field">
               <label for="cluster-cores">Cores / Machine</label>
-              <input id="cluster-cores" type="number" value="4" min="1" max="128" oninput="recalcClusterRam()" onchange="recalcClusterRam()">
+              <input id="cluster-cores" type="number" value="4" min="1" max="30" oninput="recalcClusterRam()" onchange="recalcClusterRam()">
             </div>
             <div class="cluster-field">
               <label for="cluster-ram-per-core">RAM / Core (GB)</label>
-              <input id="cluster-ram-per-core" type="number" value="4" min="1" max="64" step="1" oninput="recalcClusterRam()" onchange="recalcClusterRam()">
+              <input id="cluster-ram-per-core" type="number" value="3" min="1" max="64" step="1" oninput="recalcClusterRam()" onchange="recalcClusterRam()">
             </div>
             <div class="cluster-field">
               <label for="cluster-ram">RAM / Machine (GB)</label>
-              <input id="cluster-ram" type="number" value="16" min="2" max="512" onchange="saveClusterConfig()">
+              <input id="cluster-ram" type="number" value="12" min="2" max="512" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field">
               <label for="cluster-time">Max Time (min)</label>
@@ -996,6 +1006,7 @@
               <span class="node-legend-item"><span class="node-legend-dot" style="background:#f97316"></span>Occupied</span>
               <span class="node-legend-item"><span class="node-legend-dot" style="background:#ef4444"></span>Down / Drained</span>
               <span style="margin-left:auto;display:inline-flex;gap:6px">
+                <button id="clear-excluded-btn" class="btn btn-secondary" style="padding:3px 8px;font-size:11px;display:none;border-color:#eab308;color:#854d0e" onclick="clearExcludedClusterNodes()">Clear Excluded</button>
                 <button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="autoSelectClusterNodes()">Auto</button>
                 <button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="selectAllAvailableNodes()">All Available</button>
                 <button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="clearSelectedNodes()">Clear</button>
@@ -1072,6 +1083,9 @@
               <div style="text-align:center;margin-top:16px">
                 <div id="status-text" class="status-text stable">—</div>
                 <div id="study-badge-container" style="margin-top:12px"></div>
+                <div style="margin-top:16px">
+                  <button class="btn btn-primary" style="width:100%" onclick="startN1FromStatus()">Start N-1 Contingency Scan</button>
+                </div>
               </div>
             </div>
 
@@ -1293,9 +1307,21 @@
           </div>
         </div>
 
-        <!-- Batch N-1 Results card -->
+        <!-- Batch N-1 Results card (Live Streaming + Prioritize + Inspect) -->
         <div id="batch-n1-card" class="card" style="display:none">
-          <div class="card-title">N-1 Parallel Scan Summary <span id="batch-n1-meta" style="font-size:11px;font-weight:400;color:var(--muted);margin-left:8px"></span></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <div class="card-title" style="margin-bottom:0">N-1 Live Contingency Scan <span id="batch-n1-meta" style="font-size:11px;font-weight:400;color:var(--muted);margin-left:8px"></span></div>
+            <div style="display:inline-flex;gap:6px;flex-wrap:wrap">
+              <button class="btn btn-secondary batch-filter-btn" data-filter="all" style="padding:4px 10px;font-size:11px" onclick="setBatchFilter('all')">All</button>
+              <button class="btn btn-secondary batch-filter-btn" data-filter="unstable" style="padding:4px 10px;font-size:11px" onclick="setBatchFilter('unstable')">Unstable</button>
+              <button class="btn btn-secondary batch-filter-btn" data-filter="generator" style="padding:4px 10px;font-size:11px" onclick="setBatchFilter('generator')">Generators</button>
+              <button class="btn btn-secondary batch-filter-btn" data-filter="line" style="padding:4px 10px;font-size:11px" onclick="setBatchFilter('line')">Lines</button>
+              <button class="btn btn-secondary batch-filter-btn" data-filter="transformer" style="padding:4px 10px;font-size:11px" onclick="setBatchFilter('transformer')">Transformers</button>
+            </div>
+          </div>
+          <div style="width:100%;height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-bottom:12px">
+            <div id="batch-n1-progress-bar" style="width:0%;height:100%;background:var(--blue);transition:width 0.3s ease"></div>
+          </div>
           <div id="batch-n1-summary" class="cluster-summary-bar" style="margin-top:0;margin-bottom:12px"></div>
           <div style="overflow-x:auto">
             <table>
@@ -1308,6 +1334,7 @@
                   <th>Worst ζ</th>
                   <th>Worker</th>
                   <th>Time (s)</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody id="batch-n1-body"></tbody>
@@ -1619,7 +1646,8 @@
 
         if (status.status === 'running') {
           if (status.mode === 'cluster') {
-            statusEl.innerHTML = `<span class="spinner"></span><span>COMPSs Job ${status.job_id || ''} — ${status.slurm_state || 'RUNNING'} (${status.nodes || '?'} nodes${status.elapsed ? ', ' + status.elapsed : ''})</span>`;
+            const retrySuffix = status.retry_reason ? ` · ${status.retry_reason}` : '';
+            statusEl.innerHTML = `<span class="spinner"></span><span>COMPSs Job ${status.job_id || ''} — ${status.slurm_state || 'RUNNING'} (${status.nodes || '?'} nodes${status.elapsed ? ', ' + status.elapsed : ''})${retrySuffix}</span>`;
           }
           setTimeout(pollStatus, status.mode === 'cluster' ? 2500 : 1000);
         } else if (status.status === 'completed') {
@@ -2430,7 +2458,8 @@
 
         if (status.status === 'running') {
           if (status.mode === 'cluster') {
-            statusEl.innerHTML = `<span class="spinner"></span><span>COMPSs Job ${status.job_id || ''} — ${status.slurm_state || 'RUNNING'}...</span>`;
+            const retrySuffix = status.retry_reason ? ` · ${status.retry_reason}` : '';
+            statusEl.innerHTML = `<span class="spinner"></span><span>COMPSs Job ${status.job_id || ''} — ${status.slurm_state || 'RUNNING'}${retrySuffix}</span>`;
             setTimeout(pollContingencyStatus, 2500);
           } else {
             statusEl.innerHTML = '<span class="spinner"></span><span>Running contingency analysis...</span>';
@@ -2700,12 +2729,14 @@
     initClusterConfig();
 
     // ---------------- Cluster / COMPSs Config & localStorage ----------------
-    const CLUSTER_STORAGE_KEY = 'tensygrid_cluster_config_v3';
+    const CLUSTER_STORAGE_KEY = 'tensygrid_cluster_config_v4';
     let currentExecutionMode = 'local';
     let lastClusterNodesData = null;
     let selectedClusterNodes = new Set();
     let clusterRefreshTimer = null;
     let clusterRefreshInFlight = false;
+    let lastBatchData = null;
+    let currentBatchFilter = 'all';
 
     function startClusterAutoRefresh() {
       stopClusterAutoRefresh();
@@ -2741,21 +2772,21 @@
     }
 
     function recalcClusterRam() {
-      const cores = Math.max(1, parseInt(document.getElementById('cluster-cores').value, 10) || 4);
-      const ramPerCore = Math.max(1, parseInt(document.getElementById('cluster-ram-per-core').value, 10) || 4);
+      const cores = Math.max(1, Math.min(30, parseInt(document.getElementById('cluster-cores').value, 10) || 4));
+      const ramPerCore = Math.max(1, parseInt(document.getElementById('cluster-ram-per-core').value, 10) || 3);
       document.getElementById('cluster-ram').value = cores * ramPerCore;
       saveClusterConfig();
     }
 
     function getClusterConfig() {
-      const cores = Math.max(1, parseInt(document.getElementById('cluster-cores').value, 10) || 4);
-      const ramPerCore = Math.max(1, parseInt(document.getElementById('cluster-ram-per-core').value, 10) || 4);
+      const cores = Math.max(1, Math.min(30, parseInt(document.getElementById('cluster-cores').value, 10) || 4));
+      const ramPerCore = Math.max(1, parseInt(document.getElementById('cluster-ram-per-core').value, 10) || 3);
       const ramGb = Math.max(2, parseInt(document.getElementById('cluster-ram').value, 10) || (cores * ramPerCore));
       return {
         host: (document.getElementById('cluster-host').value || 'iocex.upc.edu').trim(),
         port: parseInt(document.getElementById('cluster-port').value, 10) || 1022,
         username: (document.getElementById('cluster-user').value || '').trim(),
-        partition: (document.getElementById('cluster-partition').value || 'dops').trim(),
+        partition: (document.getElementById('cluster-partition').value || 'all').trim(),
         max_machines: Math.max(1, parseInt(document.getElementById('cluster-max-machines').value, 10) || 5),
         cores_per_node: cores,
         ram_per_core_gb: ramPerCore,
@@ -2890,16 +2921,29 @@
     function renderClusterNodes(data, keepSelection = false) {
       lastClusterNodesData = data;
       const nodes = data.nodes || [];
-      const availSet = new Set(nodes.filter(n => n.available).map(n => n.name));
+      const excludedSet = new Set(data.excluded_nodes || []);
+      const availSet = new Set(nodes.filter(n => n.available && !excludedSet.has(n.name)).map(n => n.name));
+
+      const clearExclBtn = document.getElementById('clear-excluded-btn');
+      if (clearExclBtn) {
+        clearExclBtn.style.display = excludedSet.size > 0 ? 'inline-flex' : 'none';
+        clearExclBtn.textContent = `Clear Excluded (${excludedSet.size})`;
+      }
 
       if (!keepSelection) {
-        // Keep only previously selected nodes that are still available; if none, auto-pick up to max_machines
+        // Keep only previously selected nodes that are still available and not excluded;
+        // if none, auto-pick up to max_machines preferring homogeneous dops-b* nodes first.
         selectedClusterNodes = new Set(Array.from(selectedClusterNodes).filter(n => availSet.has(n)));
         if (selectedClusterNodes.size === 0) {
           const maxM = Math.max(1, parseInt(document.getElementById('cluster-max-machines').value, 10) || 5);
-          const preferred = nodes.filter(n => n.fits_request);
-          const fallback = nodes.filter(n => n.available);
-          const pool = preferred.length > 0 ? preferred : fallback;
+          const eligible = nodes.filter(n => n.available && !excludedSet.has(n.name));
+          const preferred = eligible.filter(n => n.fits_request);
+          const pool = (preferred.length > 0 ? preferred : eligible).sort((a, b) => {
+            const aB = a.name.startsWith('dops-b') ? 0 : 1;
+            const bB = b.name.startsWith('dops-b') ? 0 : 1;
+            if (aB !== bB) return aB - bB;
+            return a.name.localeCompare(b.name);
+          });
           pool.slice(0, maxM).forEach(n => selectedClusterNodes.add(n.name));
         }
       }
@@ -2937,15 +2981,20 @@
       });
 
       chips.innerHTML = sortedNodes.map(n => {
-        const isSelected = selectedClusterNodes.has(n.name);
-        const baseCls = n.state === 'idle' ? 'idle' : (n.state === 'mix' ? 'mix' : (n.state === 'down' ? 'down' : 'alloc'));
+        const isExcluded = excludedSet.has(n.name);
+        const isSelected = !isExcluded && selectedClusterNodes.has(n.name);
+        const baseCls = isExcluded
+          ? 'excluded'
+          : (n.state === 'idle' ? 'idle' : (n.state === 'mix' ? 'mix' : (n.state === 'down' ? 'down' : 'alloc')));
         const cls = isSelected ? `${baseCls} selected` : baseCls;
-        const badgeTxt = isSelected
-          ? '✓ Selected'
-          : (n.state === 'alloc' ? 'Occupied' : (n.state === 'down' ? 'Down' : (n.fits_request ? 'Free' : 'Partial')));
-        const clickAttr = n.available ? `onclick="toggleClusterNode('${n.name}')"` : '';
+        const badgeTxt = isExcluded
+          ? 'Excluded'
+          : (isSelected
+            ? '✓ Selected'
+            : (n.state === 'alloc' ? 'Occupied' : (n.state === 'down' ? 'Down' : (n.fits_request ? 'Free' : 'Partial'))));
+        const clickAttr = (n.available && !isExcluded) ? `onclick="toggleClusterNode('${n.name}')"` : '';
         return `
-          <div class="node-chip ${cls}" ${clickAttr} title="State: ${n.raw_state} | Idle CPUs: ${n.cpus_idle}/${n.cpus_total} | RAM: ${n.memory_mb} MB">
+          <div class="node-chip ${cls}" ${clickAttr} title="State: ${n.raw_state}${isExcluded ? ' (Excluded after connection failure)' : ''} | Idle CPUs: ${n.cpus_idle}/${n.cpus_total} | RAM: ${n.memory_mb} MB">
             <div class="node-chip-header">
               <span>${n.name}</span>
               <span class="node-chip-badge">${badgeTxt}</span>
@@ -2979,14 +3028,33 @@
       renderClusterNodes(lastClusterNodesData, true);
     }
 
+    async function clearExcludedClusterNodes() {
+      const cfg = getClusterConfig();
+      try {
+        await fetch('/api/cluster/excluded/clear', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg),
+        });
+        refreshClusterNodesSilent();
+      } catch (e) {
+        console.error('Error clearing excluded nodes:', e);
+      }
+    }
+
     function autoSelectClusterNodes() {
       if (!lastClusterNodesData) return;
       selectedClusterNodes.clear();
       const maxM = Math.max(1, parseInt(document.getElementById('cluster-max-machines').value, 10) || 5);
-      const nodes = lastClusterNodesData.nodes || [];
-      const pool = nodes.filter(n => n.fits_request).length > 0
-        ? nodes.filter(n => n.fits_request)
-        : nodes.filter(n => n.available);
+      const excludedSet = new Set(lastClusterNodesData.excluded_nodes || []);
+      const eligible = (lastClusterNodesData.nodes || []).filter(n => n.available && !excludedSet.has(n.name));
+      const preferred = eligible.filter(n => n.fits_request);
+      const pool = (preferred.length > 0 ? preferred : eligible).sort((a, b) => {
+        const aB = a.name.startsWith('dops-b') ? 0 : 1;
+        const bB = b.name.startsWith('dops-b') ? 0 : 1;
+        if (aB !== bB) return aB - bB;
+        return a.name.localeCompare(b.name);
+      });
       pool.slice(0, maxM).forEach(n => selectedClusterNodes.add(n.name));
       saveClusterConfig();
       renderClusterNodes(lastClusterNodesData, true);
@@ -3149,6 +3217,65 @@
     }
 
     // ---------------- Batch N-1 Parallel Contingency Scan ----------------
+    function startN1FromStatus() {
+      if (!currentData) {
+        alert('Load or run a grid analysis first.');
+        return;
+      }
+      const contTab = document.querySelector('.tab[data-tab="contingencies"]');
+      if (contTab) contTab.click();
+      runBatchContingencies();
+    }
+
+    function setBatchFilter(filter) {
+      currentBatchFilter = filter;
+      document.querySelectorAll('.batch-filter-btn').forEach(b => {
+        b.style.borderColor = b.dataset.filter === filter ? 'var(--blue)' : '';
+        b.style.color = b.dataset.filter === filter ? 'var(--blue)' : '';
+      });
+      if (lastBatchData) renderBatchN1Results(lastBatchData);
+    }
+
+    async function prioritizeContingency(elementId) {
+      try {
+        const res = await fetch('/api/contingency-batch/prioritize', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ element_id: elementId }),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || 'Could not prioritize');
+        }
+        if (lastBatchData) {
+          const pset = new Set(lastBatchData.priority_ids || []);
+          pset.add(elementId);
+          lastBatchData.priority_ids = Array.from(pset);
+          renderBatchN1Results(lastBatchData);
+        }
+      } catch (e) {
+        alert('Priority error: ' + e.message);
+      }
+    }
+
+    async function inspectBatchContingency(elementId) {
+      try {
+        const res = await fetch(`/api/contingency-batch/detail/${encodeURIComponent(elementId)}`);
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || 'Detailed result not available yet');
+        }
+        const detail = await res.json();
+        contingencyBeforeData = currentData;
+        contingencyAfterData = detail;
+        displayContingencyResults();
+        const panel = document.getElementById('contingency-before-panel');
+        if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (e) {
+        alert('Inspect error: ' + e.message);
+      }
+    }
+
     async function runBatchContingencies() {
       if (!currentData) {
         alert('No baseline data available');
@@ -3216,11 +3343,17 @@
         const res = await fetch('/api/contingency-batch-status');
         const st = await res.json();
         if (st.status === 'running') {
+          if (st.progress) {
+            renderBatchN1Results(st.progress);
+          }
+          const done = st.progress ? st.progress.completed_count : 0;
+          const total = st.progress ? st.progress.total_contingencies : '?';
           if (st.mode === 'cluster') {
-            statusEl.innerHTML = `<span class="spinner"></span><span>N-1 COMPSs Job ${st.job_id || ''} — ${st.slurm_state || 'RUNNING'} (${st.nodes || '?'} nodes)...</span>`;
+            const retrySuffix = st.retry_reason ? ` · ${st.retry_reason}` : '';
+            statusEl.innerHTML = `<span class="spinner"></span><span>N-1 COMPSs Job ${st.job_id || ''} — ${st.slurm_state || 'RUNNING'} (${done}/${total} done, ${st.nodes || '?'} nodes)${retrySuffix}</span>`;
             setTimeout(pollBatchContingencyStatus, 2500);
           } else {
-            statusEl.innerHTML = '<span class="spinner"></span><span>Running N-1 scan locally...</span>';
+            statusEl.innerHTML = `<span class="spinner"></span><span>Running N-1 scan locally (${done}/${total} done)...</span>`;
             setTimeout(pollBatchContingencyStatus, 1000);
           }
         } else if (st.status === 'completed' && st.data) {
@@ -3248,29 +3381,54 @@
     }
 
     function renderBatchN1Results(data) {
+      lastBatchData = data;
       const card = document.getElementById('batch-n1-card');
       const meta = document.getElementById('batch-n1-meta');
       const summary = document.getElementById('batch-n1-summary');
       const tbody = document.getElementById('batch-n1-body');
+      const bar = document.getElementById('batch-n1-progress-bar');
 
       card.style.display = 'block';
-      const workers = (data.workers_used || []).join(', ') || 'local';
-      meta.textContent = `${data.study} · ${data.compss_active ? 'PyCOMPSs' : 'Local'} · Workers: ${workers}`;
+      const total = data.total_contingencies || 0;
+      const doneCount = data.completed_count ?? (data.contingencies || []).length;
+      const runningItems = data.running_items || [];
+      const queuedItems = data.queued_items || [];
+      const prioSet = new Set(data.priority_ids || []);
+      const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
+      if (bar) bar.style.width = `${pct}%`;
+
+      const workers = (data.workers_used || []).join(', ') || (data.compss_active ? 'waiting for workers' : 'local');
+      meta.textContent = `${data.study} · ${data.compss_active ? 'PyCOMPSs' : 'Local'} · ${doneCount}/${total} (${pct}%) · Workers: ${workers}`;
 
       summary.innerHTML = `
-        <div class="cluster-stat"><strong>${data.total_contingencies}</strong> Total N-1</div>
-        <div class="cluster-stat" style="border-color:var(--red);color:var(--red)"><strong>${data.unstable_count}</strong> Unstable</div>
-        <div class="cluster-stat" style="border-color:var(--yellow)"><strong>${data.marginal_count}</strong> Marginal</div>
-        <div class="cluster-stat" style="border-color:var(--green);color:var(--green)"><strong>${data.stable_count}</strong> Stable</div>
-        <div class="cluster-stat"><strong>${data.elapsed_seconds}s</strong> Wall time</div>
+        <div class="cluster-stat"><strong>${doneCount}/${total}</strong> Completed</div>
+        <div class="cluster-stat" style="border-color:var(--red);color:var(--red)"><strong>${data.unstable_count ?? 0}</strong> Unstable</div>
+        <div class="cluster-stat" style="border-color:var(--yellow)"><strong>${data.marginal_count ?? 0}</strong> Marginal</div>
+        <div class="cluster-stat" style="border-color:var(--green);color:var(--green)"><strong>${data.stable_count ?? 0}</strong> Stable</div>
+        <div class="cluster-stat" style="border-color:var(--blue);color:#004085"><strong>${runningItems.length}</strong> Running</div>
+        <div class="cluster-stat"><strong>${queuedItems.length}</strong> Queued</div>
+        <div class="cluster-stat"><strong>${data.elapsed_seconds ?? 0}s</strong> Elapsed</div>
       `;
 
-      tbody.innerHTML = (data.contingencies || []).map(c => {
+      const matchesFilter = (type, status) => {
+        if (currentBatchFilter === 'all') return true;
+        if (currentBatchFilter === 'unstable') return status === 'UNSTABLE';
+        return type === currentBatchFilter;
+      };
+
+      const rows = [];
+
+      // 1. Completed contingencies
+      (data.contingencies || []).forEach(c => {
+        if (!matchesFilter(c.contingency_type, c.status)) return;
         const badgeColor = c.status === 'UNSTABLE' ? 'var(--red)' : (c.status === 'MARGINAL' ? 'var(--yellow)' : (c.status === 'STABLE' ? 'var(--green)' : 'var(--muted)'));
         const marginTxt = c.margin !== null && c.margin !== undefined ? c.margin.toExponential(3) : (c.error ? 'ERR' : '—');
         const dampTxt = c.worst_damping !== null && c.worst_damping !== undefined ? (c.worst_damping * 100).toFixed(2) + '%' : '—';
-        return `
-          <tr title="${c.error || ''}">
+        const actionBtn = c.status !== 'ERROR'
+          ? `<button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="inspectBatchContingency('${c.element_id}')">Inspect</button>`
+          : `<span style="font-size:11px;color:var(--muted)" title="${(c.error || '').replace(/"/g, '&quot;')}">Error</span>`;
+        rows.push(`
+          <tr title="${(c.error || '').replace(/"/g, '&quot;')}">
             <td><strong style="color:${badgeColor}">${c.status}</strong></td>
             <td>${c.contingency_type}</td>
             <td>${c.element_name} <span style="color:var(--muted);font-size:11px">(${c.element_id})</span></td>
@@ -3278,9 +3436,48 @@
             <td>${dampTxt}</td>
             <td>${c.worker || '—'}</td>
             <td>${c.elapsed_seconds ?? '—'}</td>
+            <td>${actionBtn}</td>
           </tr>
-        `;
-      }).join('');
+        `);
+      });
+
+      // 2. Currently running contingencies
+      runningItems.forEach(it => {
+        if (!matchesFilter(it.contingency_type, 'RUNNING')) return;
+        rows.push(`
+          <tr style="background:rgba(0,123,255,0.05)">
+            <td><strong style="color:var(--blue)">● RUNNING</strong></td>
+            <td>${it.contingency_type}</td>
+            <td>${it.element_name} <span style="color:var(--muted);font-size:11px">(${it.element_id})</span></td>
+            <td>—</td><td>—</td><td>active</td><td>…</td>
+            <td><span style="font-size:11px;color:var(--blue)">Computing</span></td>
+          </tr>
+        `);
+      });
+
+      // 3. Queued contingencies (prioritized first) with Prioritize button
+      const sortedQueued = [...queuedItems].sort((a, b) => (prioSet.has(a.element_id) ? 0 : 1) - (prioSet.has(b.element_id) ? 0 : 1));
+      sortedQueued.forEach(it => {
+        if (!matchesFilter(it.contingency_type, 'QUEUED')) return;
+        const isPrio = prioSet.has(it.element_id);
+        const stHtml = isPrio
+          ? `<strong style="color:#d97706">★ PRIORITY</strong>`
+          : `<span style="color:var(--muted)">QUEUED</span>`;
+        const btnHtml = isPrio
+          ? `<span style="font-size:11px;color:#d97706">Next up</span>`
+          : `<button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="prioritizeContingency('${it.element_id}')">⬆ Prioritize</button>`;
+        rows.push(`
+          <tr style="opacity:${isPrio ? '1' : '0.78'}">
+            <td>${stHtml}</td>
+            <td>${it.contingency_type}</td>
+            <td>${it.element_name} <span style="color:var(--muted);font-size:11px">(${it.element_id})</span></td>
+            <td>—</td><td>—</td><td>—</td><td>—</td>
+            <td>${btnHtml}</td>
+          </tr>
+        `);
+      });
+
+      tbody.innerHTML = rows.join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted)">No contingencies match the selected filter.</td></tr>';
     }
 
     // On page load, check if a analysis or contingency was already running
