@@ -16,7 +16,24 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-import uvicorn
+
+GUI_DIR = Path(__file__).resolve().parent
+if str(GUI_DIR) not in sys.path:
+    sys.path.insert(0, str(GUI_DIR))
+
+from cluster import (
+    RemoteJob,
+    cancel_compss_job,
+    check_remote_env,
+    check_ssh_status,
+    ensure_remote_env,
+    generate_gos_xml,
+    get_or_create_local_key,
+    inspect_cluster,
+    poll_compss_job,
+    setup_ssh_key,
+    submit_compss_job,
+)
 
 app = FastAPI(title="TenSyGrid Stability Monitor")
 app.mount("/resources", StaticFiles(directory=Path(__file__).parent / "resources"), name="resources")
@@ -28,6 +45,7 @@ PRECOMPUTED_DIR = TENSYGRID_DIR / "precomputed_builds"
 SCRIPT_PATH = TENSYGRID_DIR / "small_signal_analysis_main.py"
 EMT_SCRIPT_PATH = TENSYGRID_DIR / "small_signal_analysis_main_emt.py"
 CONTINGENCY_SCRIPT_PATH = TENSYGRID_DIR / "run_contingency.py"
+CONTINGENCY_BATCH_SCRIPT_PATH = TENSYGRID_DIR / "run_contingency_batch_compss.py"
 
 EMT_STUDY_TYPES = ("EMT", "EMT_FAST")
 STUDY_TYPES = ("RMS",) + EMT_STUDY_TYPES
@@ -78,17 +96,45 @@ def _find_venv_python() -> Path:
 VENV_PYTHON = _find_venv_python()
 
 _running_process: Optional[subprocess.Popen] = None
+_running_remote_job: Optional[RemoteJob] = None
 _current_grid: Optional[str] = None
 _running_logs: Optional[tuple[Path, Path]] = None
 
 _contingency_process: Optional[subprocess.Popen] = None
+_contingency_remote_job: Optional[RemoteJob] = None
 _contingency_info: Optional[str] = None
 _contingency_logs: Optional[tuple[Path, Path]] = None
+
+_batch_process: Optional[subprocess.Popen] = None
+_batch_remote_job: Optional[RemoteJob] = None
+_batch_info: Optional[str] = None
+_batch_logs: Optional[tuple[Path, Path]] = None
+
+
+class ClusterConfigPayload(BaseModel):
+    host: str = "iocex.upc.edu"
+    port: int = 1022
+    username: str = ""
+    partition: str = "dops"
+    max_machines: int = 5
+    cores_per_node: int = 4
+    ram_per_core_gb: int = 4
+    ram_gb: int = 16
+    exec_time_min: int = 30
+
+
+class SSHSetupRequest(BaseModel):
+    host: str = "iocex.upc.edu"
+    port: int = 1022
+    username: str
+    password: str
 
 
 class RunRequest(BaseModel):
     grid_filename: str
     study_type: str = "RMS"
+    execution_mode: str = "local"
+    cluster: Optional[ClusterConfigPayload] = None
 
 
 class ContingencyRequest(BaseModel):
@@ -96,6 +142,16 @@ class ContingencyRequest(BaseModel):
     contingency_type: str
     contingency_element: str
     study_type: str = "RMS"
+    execution_mode: str = "local"
+    cluster: Optional[ClusterConfigPayload] = None
+
+
+class BatchContingencyRequest(BaseModel):
+    grid_filename: str
+    study_type: str = "RMS"
+    types: list[str] = ["generator", "line", "transformer"]
+    execution_mode: str = "local"
+    cluster: Optional[ClusterConfigPayload] = None
 
 
 def _new_log_paths(prefix: str) -> tuple[Path, Path]:
@@ -393,16 +449,97 @@ async def get_result(filename: str):
     return load_result(filename)
 
 
+@app.post("/api/cluster/ssh/status")
+async def cluster_ssh_status(cfg: ClusterConfigPayload):
+    return await asyncio.to_thread(check_ssh_status, cfg.host, cfg.port, cfg.username)
+
+
+@app.post("/api/cluster/ssh/setup")
+async def cluster_ssh_setup(req: SSHSetupRequest):
+    try:
+        return await asyncio.to_thread(setup_ssh_key, req.host, req.port, req.username, req.password)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/cluster/ssh/public-key")
+async def cluster_ssh_public_key():
+    priv_path, pub_key = await asyncio.to_thread(get_or_create_local_key)
+    return {"key_path": str(priv_path), "public_key": pub_key}
+
+
+@app.post("/api/cluster/nodes")
+async def cluster_nodes(cfg: ClusterConfigPayload):
+    if not cfg.username:
+        raise HTTPException(status_code=400, detail="Cal indicar el nom d'usuari del clúster.")
+    try:
+        return await asyncio.to_thread(
+            inspect_cluster,
+            cfg.host,
+            cfg.port,
+            cfg.username,
+            cfg.partition,
+            cfg.cores_per_node,
+            cfg.ram_gb,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post("/api/cluster/env/status")
+async def cluster_env_status(cfg: ClusterConfigPayload):
+    if not cfg.username:
+        raise HTTPException(status_code=400, detail="Cal indicar el nom d'usuari del clúster.")
+    try:
+        return await asyncio.to_thread(check_remote_env, cfg.host, cfg.port, cfg.username)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post("/api/cluster/env/bootstrap")
+async def cluster_env_bootstrap(cfg: ClusterConfigPayload):
+    if not cfg.username:
+        raise HTTPException(status_code=400, detail="Cal indicar el nom d'usuari del clúster.")
+    try:
+        return await asyncio.to_thread(
+            ensure_remote_env,
+            cfg.host,
+            cfg.port,
+            cfg.username,
+            PROJECT_ROOT,
+            None,
+            False,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/cluster/gos-xml")
+async def cluster_gos_xml(cfg: ClusterConfigPayload):
+    if not cfg.username:
+        raise HTTPException(status_code=400, detail="Cal indicar el nom d'usuari del clúster.")
+    safe_ram_mb = 30000 if cfg.ram_gb == 32 else max(1024, cfg.ram_gb * 1024)
+    return generate_gos_xml(
+        host=cfg.host,
+        port=cfg.port,
+        username=cfg.username,
+        num_nodes=cfg.max_machines,
+        cores_per_node=cfg.cores_per_node,
+        ram_mb=safe_ram_mb,
+        exec_time_min=cfg.exec_time_min,
+    )
+
+
 @app.post("/api/run")
 async def run_simulation(request: RunRequest):
-    global _running_process, _current_grid, _running_logs
+    global _running_process, _running_remote_job, _current_grid, _running_logs
 
-    if _running_process is not None and _running_process.poll() is None:
+    if (_running_process is not None and _running_process.poll() is None) or _running_remote_job is not None:
         raise HTTPException(
-            status_code=409, 
+            status_code=409,
             detail=f"Simulation already running for grid: {_current_grid}"
         )
-    
+
     grid_path = GRIDS_DIR / request.grid_filename
     if not grid_path.exists():
         raise HTTPException(status_code=404, detail="Grid file not found")
@@ -420,6 +557,42 @@ async def run_simulation(request: RunRequest):
         script_path = SCRIPT_PATH
         extra_args = []
 
+    if request.execution_mode == "cluster":
+        if request.cluster is None or not request.cluster.username:
+            _current_grid = None
+            raise HTTPException(status_code=400, detail="Cal configurar el nom d'usuari del clúster abans d'executar.")
+        cfg = request.cluster
+        try:
+            job, meta = await asyncio.to_thread(
+                submit_compss_job,
+                kind="simulation",
+                script_rel_path=script_path.name,
+                script_args=[request.grid_filename, *extra_args],
+                label=f"{request.grid_filename} ({study_type})",
+                grid_filename=request.grid_filename,
+                study_type=study_type,
+                project_root=PROJECT_ROOT,
+                host=cfg.host,
+                port=cfg.port,
+                username=cfg.username,
+                partition=cfg.partition,
+                max_machines=cfg.max_machines,
+                cores_per_node=cfg.cores_per_node,
+                ram_gb=cfg.ram_gb,
+                exec_time_min=cfg.exec_time_min,
+            )
+            _running_remote_job = job
+            return {
+                "status": "started",
+                "mode": "cluster",
+                "grid": request.grid_filename,
+                "study": study_type,
+                **meta,
+            }
+        except Exception as exc:
+            _current_grid = None
+            raise HTTPException(status_code=500, detail=str(exc))
+
     _remove_logs(_running_logs)
     _running_process, _running_logs = _spawn_logged(
         [str(VENV_PYTHON), str(script_path), request.grid_filename, *extra_args],
@@ -429,6 +602,7 @@ async def run_simulation(request: RunRequest):
 
     return {
         "status": "started",
+        "mode": "local",
         "grid": request.grid_filename,
         "study": study_type,
         "pid": _running_process.pid,
@@ -437,16 +611,34 @@ async def run_simulation(request: RunRequest):
 
 @app.get("/api/status")
 async def get_status():
-    global _running_process, _current_grid, _running_logs
+    global _running_process, _running_remote_job, _current_grid, _running_logs
+
+    if _running_remote_job is not None:
+        try:
+            res = await asyncio.to_thread(poll_compss_job, _running_remote_job, PRECOMPUTED_DIR)
+        except Exception as exc:
+            return {
+                "status": "running",
+                "mode": "cluster",
+                "grid": _current_grid,
+                "job_id": _running_remote_job.job_id,
+                "slurm_state": f"SSH retry: {exc}",
+            }
+        res["mode"] = "cluster"
+        if res["status"] in ("completed", "failed"):
+            _running_remote_job = None
+            _current_grid = None
+        return res
 
     if _running_process is None:
         return {"status": "idle", "grid": None}
-    
+
     poll = _running_process.poll()
-    
+
     if poll is None:
         return {
             "status": "running",
+            "mode": "local",
             "grid": _current_grid,
             "pid": _running_process.pid,
         }
@@ -456,21 +648,30 @@ async def get_status():
 
     result = {
         "status": "completed" if poll == 0 else "failed",
+        "mode": "local",
         "grid": _current_grid,
         "returncode": poll,
         "stdout": stdout[-2000:] if stdout else "",
         "stderr": stderr[-2000:] if stderr else "",
     }
-    
+
     _running_process = None
     _current_grid = None
-    
+
     return result
 
 
 @app.post("/api/cancel")
 async def cancel_simulation():
-    global _running_process, _current_grid, _running_logs
+    global _running_process, _running_remote_job, _current_grid, _running_logs
+
+    if _running_remote_job is not None:
+        job = _running_remote_job
+        grid = _current_grid
+        _running_remote_job = None
+        _current_grid = None
+        await asyncio.to_thread(cancel_compss_job, job)
+        return {"status": "cancelled", "mode": "cluster", "grid": grid, "job_id": job.job_id}
 
     if _running_process is None or _running_process.poll() is not None:
         raise HTTPException(status_code=404, detail="No simulation running")
@@ -486,12 +687,20 @@ async def cancel_simulation():
     _current_grid = None
     _remove_logs(_running_logs)
     _running_logs = None
-    return {"status": "cancelled", "grid": grid}
+    return {"status": "cancelled", "mode": "local", "grid": grid}
 
 
 @app.post("/api/cancel-contingency")
 async def cancel_contingency():
-    global _contingency_process, _contingency_info, _contingency_logs
+    global _contingency_process, _contingency_remote_job, _contingency_info, _contingency_logs
+
+    if _contingency_remote_job is not None:
+        job = _contingency_remote_job
+        info = _contingency_info
+        _contingency_remote_job = None
+        _contingency_info = None
+        await asyncio.to_thread(cancel_compss_job, job)
+        return {"status": "cancelled", "mode": "cluster", "info": info, "job_id": job.job_id}
 
     if _contingency_process is None or _contingency_process.poll() is not None:
         raise HTTPException(status_code=404, detail="No contingency running")
@@ -507,7 +716,7 @@ async def cancel_contingency():
     _contingency_info = None
     _remove_logs(_contingency_logs)
     _contingency_logs = None
-    return {"status": "cancelled", "info": info}
+    return {"status": "cancelled", "mode": "local", "info": info}
 
 
 
@@ -523,14 +732,14 @@ async def delete_result(filename: str):
 
 @app.post("/api/run-contingency")
 async def run_contingency(request: ContingencyRequest):
-    global _contingency_process, _contingency_info, _contingency_logs
-    
-    if _contingency_process is not None and _contingency_process.poll() is None:
+    global _contingency_process, _contingency_remote_job, _contingency_info, _contingency_logs
+
+    if (_contingency_process is not None and _contingency_process.poll() is None) or _contingency_remote_job is not None:
         raise HTTPException(
             status_code=409,
             detail=f"Contingency already running: {_contingency_info}"
         )
-    
+
     grid_path = GRIDS_DIR / request.grid_filename
     if not grid_path.exists():
         raise HTTPException(status_code=404, detail="Grid file not found")
@@ -540,6 +749,47 @@ async def run_contingency(request: ContingencyRequest):
         raise HTTPException(status_code=400, detail=f"Unknown study type: {request.study_type}")
 
     _contingency_info = f"{request.contingency_type}:{request.contingency_element} on {request.grid_filename}"
+
+    if request.execution_mode == "cluster":
+        if request.cluster is None or not request.cluster.username:
+            _contingency_info = None
+            raise HTTPException(status_code=400, detail="Cal configurar el nom d'usuari del clúster abans d'executar.")
+        cfg = request.cluster
+        try:
+            job, meta = await asyncio.to_thread(
+                submit_compss_job,
+                kind="contingency",
+                script_rel_path=CONTINGENCY_SCRIPT_PATH.name,
+                script_args=[
+                    "--grid", request.grid_filename,
+                    "--type", request.contingency_type,
+                    "--element", request.contingency_element,
+                    "--study", study_type,
+                ],
+                label=_contingency_info,
+                grid_filename=request.grid_filename,
+                study_type=study_type,
+                project_root=PROJECT_ROOT,
+                host=cfg.host,
+                port=cfg.port,
+                username=cfg.username,
+                partition=cfg.partition,
+                max_machines=min(2, cfg.max_machines),
+                cores_per_node=cfg.cores_per_node,
+                ram_gb=cfg.ram_gb,
+                exec_time_min=cfg.exec_time_min,
+                result_json_name="contingency_result.json",
+            )
+            _contingency_remote_job = job
+            return {
+                "status": "started",
+                "mode": "cluster",
+                "info": _contingency_info,
+                **meta,
+            }
+        except Exception as exc:
+            _contingency_info = None
+            raise HTTPException(status_code=500, detail=str(exc))
 
     _remove_logs(_contingency_logs)
     _contingency_process, _contingency_logs = _spawn_logged(
@@ -557,6 +807,7 @@ async def run_contingency(request: ContingencyRequest):
 
     return {
         "status": "started",
+        "mode": "local",
         "info": _contingency_info,
         "pid": _contingency_process.pid,
     }
@@ -564,7 +815,24 @@ async def run_contingency(request: ContingencyRequest):
 
 @app.get("/api/contingency-status")
 async def get_contingency_status():
-    global _contingency_process, _contingency_info, _contingency_logs
+    global _contingency_process, _contingency_remote_job, _contingency_info, _contingency_logs
+
+    if _contingency_remote_job is not None:
+        try:
+            res = await asyncio.to_thread(poll_compss_job, _contingency_remote_job, None)
+        except Exception as exc:
+            return {
+                "status": "running",
+                "mode": "cluster",
+                "info": _contingency_info,
+                "job_id": _contingency_remote_job.job_id,
+                "slurm_state": f"SSH retry: {exc}",
+            }
+        res["mode"] = "cluster"
+        if res["status"] in ("completed", "failed"):
+            _contingency_remote_job = None
+            _contingency_info = None
+        return res
 
     if _contingency_process is None:
         return {"status": "idle", "info": None}
@@ -622,8 +890,170 @@ async def get_contingency_status():
     
     _contingency_process = None
     _contingency_info = None
-    
+
     return result
+
+
+@app.post("/api/run-contingency-batch")
+async def run_contingency_batch(request: BatchContingencyRequest):
+    global _batch_process, _batch_remote_job, _batch_info, _batch_logs
+
+    if (_batch_process is not None and _batch_process.poll() is None) or _batch_remote_job is not None:
+        raise HTTPException(status_code=409, detail=f"Batch N-1 scan already running: {_batch_info}")
+
+    grid_path = GRIDS_DIR / request.grid_filename
+    if not grid_path.exists():
+        raise HTTPException(status_code=404, detail="Grid file not found")
+
+    study_type = request.study_type.upper()
+    if study_type not in STUDY_TYPES:
+        raise HTTPException(status_code=400, detail=f"Unknown study type: {request.study_type}")
+
+    types_csv = ",".join(t.strip().lower() for t in request.types if t.strip()) or "generator,line,transformer"
+    _batch_info = f"N-1 ({types_csv}) on {request.grid_filename}"
+
+    if request.execution_mode == "cluster":
+        if request.cluster is None or not request.cluster.username:
+            _batch_info = None
+            raise HTTPException(status_code=400, detail="Cal configurar el nom d'usuari del clúster abans d'executar.")
+        cfg = request.cluster
+        try:
+            job, meta = await asyncio.to_thread(
+                submit_compss_job,
+                kind="contingency_batch",
+                script_rel_path=CONTINGENCY_BATCH_SCRIPT_PATH.name,
+                script_args=[
+                    "--grid", request.grid_filename,
+                    "--study", study_type,
+                    "--types", types_csv,
+                ],
+                label=_batch_info,
+                grid_filename=request.grid_filename,
+                study_type=study_type,
+                project_root=PROJECT_ROOT,
+                host=cfg.host,
+                port=cfg.port,
+                username=cfg.username,
+                partition=cfg.partition,
+                max_machines=cfg.max_machines,
+                cores_per_node=cfg.cores_per_node,
+                ram_gb=cfg.ram_gb,
+                exec_time_min=cfg.exec_time_min,
+                result_json_name="batch_n1_result.json",
+            )
+            _batch_remote_job = job
+            return {
+                "status": "started",
+                "mode": "cluster",
+                "info": _batch_info,
+                **meta,
+            }
+        except Exception as exc:
+            _batch_info = None
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    _remove_logs(_batch_logs)
+    _batch_process, _batch_logs = _spawn_logged(
+        [
+            str(VENV_PYTHON),
+            str(CONTINGENCY_BATCH_SCRIPT_PATH),
+            "--grid", request.grid_filename,
+            "--study", study_type,
+            "--types", types_csv,
+        ],
+        prefix="contingency_batch",
+        cwd=TENSYGRID_DIR,
+    )
+    return {
+        "status": "started",
+        "mode": "local",
+        "info": _batch_info,
+        "pid": _batch_process.pid,
+    }
+
+
+@app.get("/api/contingency-batch-status")
+async def get_contingency_batch_status():
+    global _batch_process, _batch_remote_job, _batch_info, _batch_logs
+
+    if _batch_remote_job is not None:
+        try:
+            res = await asyncio.to_thread(poll_compss_job, _batch_remote_job, None)
+        except Exception as exc:
+            return {
+                "status": "running",
+                "mode": "cluster",
+                "info": _batch_info,
+                "job_id": _batch_remote_job.job_id,
+                "slurm_state": f"SSH retry: {exc}",
+            }
+        res["mode"] = "cluster"
+        if res["status"] in ("completed", "failed"):
+            _batch_remote_job = None
+            _batch_info = None
+        return res
+
+    if _batch_process is None:
+        return {"status": "idle", "info": None}
+
+    poll = _batch_process.poll()
+    if poll is None:
+        return {"status": "running", "mode": "local", "info": _batch_info, "pid": _batch_process.pid}
+
+    stdout, stderr = _read_process_logs(_batch_logs)
+    _batch_logs = None
+    data = None
+    if poll == 0:
+        for m in re.finditer(r'\{.*\}', stdout or "", re.DOTALL):
+            try:
+                cand = json.loads(m.group(0))
+                if isinstance(cand, dict) and "contingencies" in cand:
+                    data = cand
+                    break
+            except Exception:
+                continue
+
+    result = {
+        "status": "completed" if (poll == 0 and data is not None) else "failed",
+        "mode": "local",
+        "info": _batch_info,
+        "returncode": poll,
+        "data": data,
+        "stdout": stdout[-2000:] if stdout else "",
+        "stderr": stderr[-2000:] if stderr else "",
+    }
+    _batch_process = None
+    _batch_info = None
+    return result
+
+
+@app.post("/api/cancel-contingency-batch")
+async def cancel_contingency_batch():
+    global _batch_process, _batch_remote_job, _batch_info, _batch_logs
+
+    if _batch_remote_job is not None:
+        job = _batch_remote_job
+        info = _batch_info
+        _batch_remote_job = None
+        _batch_info = None
+        await asyncio.to_thread(cancel_compss_job, job)
+        return {"status": "cancelled", "mode": "cluster", "info": info, "job_id": job.job_id}
+
+    if _batch_process is None or _batch_process.poll() is not None:
+        raise HTTPException(status_code=404, detail="No batch contingency scan running")
+
+    _batch_process.terminate()
+    try:
+        _batch_process.wait(timeout=5)
+    except Exception:
+        _batch_process.kill()
+
+    info = _batch_info
+    _batch_process = None
+    _batch_info = None
+    _remove_logs(_batch_logs)
+    _batch_logs = None
+    return {"status": "cancelled", "mode": "local", "info": info}
 
 
 if __name__ == "__main__":

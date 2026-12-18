@@ -24,9 +24,9 @@ else
     exit 1
 fi
 
-"$VENV_PYTHON" -c "import fastapi" 2>/dev/null || {
+"$VENV_PYTHON" -c "import fastapi, paramiko" 2>/dev/null || {
     echo "Installing GUI dependencies..."
-    "$VENV_PYTHON" -m pip install fastapi uvicorn
+    "$VENV_PYTHON" -m pip install fastapi uvicorn paramiko
 }
 
 echo "Starting VeraGrid GUI at http://localhost:8550"

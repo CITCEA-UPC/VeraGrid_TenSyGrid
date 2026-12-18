@@ -20,6 +20,31 @@ from scipy.optimize import linear_sum_assignment
 from scipy.sparse.linalg import splu, LinearOperator, eigs
 
 
+try:
+    from TensyGridEngine.compss_compat import compss_task, compss_wait_on, is_compss_active
+except ImportError:
+    from compss_compat import compss_task, compss_wait_on, is_compss_active
+
+
+@compss_task(returns=1)
+def _process_equation_chunk_compss(
+    eq_strings: list,
+    symbol_names: list,
+    sym_to_idx_snap: dict,
+    protected_snap: list,
+) -> list:
+    """COMPSs worker task that processes a batch of symbolic equations."""
+    parsing_ctx = {name: sp.Symbol(name) for name in symbol_names}
+    parsing_ctx.update({
+        'cos': sp.cos, 'sin': sp.sin, 'tan': sp.tan,
+        'exp': sp.exp, 'sqrt': sp.sqrt, 'pi': sp.pi,
+    })
+    return [
+        _process_equation_worker(eq_str, parsing_ctx, {}, sym_to_idx_snap, protected_snap)
+        for eq_str in eq_strings
+    ]
+
+
 def _parallel_executor_cls():
     """
     Select executor class with Windows-safe default.
@@ -792,17 +817,32 @@ class PolynomialMatrixBuilder:
         protected_snap: list = list(self._protected_params)
         raw_strings: list = [str(e) for e in all_exprs]
 
-        executor_cls = _parallel_executor_cls()
-        with executor_cls() as executor:
-            worker_results = list(executor.map(
-                _process_equation_worker,
-                raw_strings,
-                itertools.repeat(parsing_context_snap),
-                itertools.repeat({}),
-                itertools.repeat(sym_to_idx_snap),
-                itertools.repeat(protected_snap),
-                chunksize=50,
-            ))
+        if is_compss_active() and len(raw_strings) >= 40:
+            symbol_names = [sym.name for sym in self.all_symbols]
+            chunk_size = max(25, len(raw_strings) // 24)
+            chunks = [
+                raw_strings[i:i + chunk_size]
+                for i in range(0, len(raw_strings), chunk_size)
+            ]
+            futures = [
+                _process_equation_chunk_compss(ch, symbol_names, sym_to_idx_snap, protected_snap)
+                for ch in chunks
+            ]
+            worker_results = []
+            for fut in futures:
+                worker_results.extend(compss_wait_on(fut))
+        else:
+            executor_cls = _parallel_executor_cls()
+            with executor_cls() as executor:
+                worker_results = list(executor.map(
+                    _process_equation_worker,
+                    raw_strings,
+                    itertools.repeat(parsing_context_snap),
+                    itertools.repeat({}),
+                    itertools.repeat(sym_to_idx_snap),
+                    itertools.repeat(protected_snap),
+                    chunksize=50,
+                ))
 
         S_cols: list = []
         monom_to_idx: dict = {}

@@ -40,6 +40,8 @@ def main():
     parser.add_argument('--element', required=True, help='Element index (e.g., gen_0, line_2, transformer_1)')
     parser.add_argument('--study', default='RMS', type=str.upper, choices=['RMS', 'EMT', 'EMT_FAST'],
                        help='Study type to run')
+    parser.add_argument('--output-json', default=None,
+                       help='Optional file path where the JSON result will be written')
     args = parser.parse_args()
     is_emt = args.study in ('EMT', 'EMT_FAST')
     is_fast = args.study == 'EMT_FAST'
@@ -189,12 +191,21 @@ def main():
             else:
                 result["status"] = "UNSTABLE"
 
+        if args.output_json:
+            Path(args.output_json).write_text(json.dumps(result), encoding="utf-8")
+
         sys.stdout = _real_stdout
         print(json.dumps(result))
 
     except Exception as e:
+        err_payload = {"error": str(e)}
+        if args.output_json:
+            try:
+                Path(args.output_json).write_text(json.dumps(err_payload), encoding="utf-8")
+            except Exception:
+                pass
         sys.stdout = _real_stdout
-        print(json.dumps({"error": str(e)}), file=sys.stderr)
+        print(json.dumps(err_payload), file=sys.stderr)
         sys.exit(1)
 
 

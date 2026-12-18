@@ -688,6 +688,138 @@
       word-break: break-all;
       line-height: 1.7;
     }
+
+    /* Cluster / COMPSs Execution Panel */
+    .mode-toggle {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #f8fafc;
+    }
+    .mode-toggle button {
+      border: none;
+      background: transparent;
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .mode-toggle button.active {
+      background: var(--blue);
+      color: #fff;
+    }
+    .cluster-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .cluster-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .cluster-field label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .cluster-field input,
+    .cluster-field select {
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 13px;
+      background: #fff;
+      color: var(--text);
+    }
+    .cluster-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+      align-items: center;
+    }
+    .btn-secondary {
+      background: #f1f5f9;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn-secondary:hover {
+      background: #e2e8f0;
+    }
+    .cluster-summary-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      align-items: center;
+    }
+    .cluster-stat {
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: #fff;
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .cluster-stat strong {
+      font-size: 14px;
+      margin-right: 4px;
+    }
+    .node-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+      max-height: 120px;
+      overflow-y: auto;
+    }
+    .node-chip {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #fff;
+      white-space: nowrap;
+    }
+    .node-chip.idle {
+      border-color: #10b981;
+      background: rgba(16, 185, 129, 0.1);
+      color: #065f46;
+    }
+    .node-chip.mix {
+      border-color: #f59e0b;
+      background: rgba(245, 158, 11, 0.1);
+      color: #92400e;
+    }
+    .node-chip.alloc {
+      border-color: #cbd5e1;
+      background: #f1f5f9;
+      color: #64748b;
+    }
+    .node-chip.down {
+      border-color: #ef4444;
+      background: rgba(239, 68, 68, 0.08);
+      color: #991b1b;
+    }
+    .cluster-note {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #92400e;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
   </style>
 </head>
 
@@ -716,6 +848,74 @@
   <div class="content">
     <!-- TAB 1: Run Analysis -->
     <div id="tab-run" class="tab-content active">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+          <div class="card-title" style="margin-bottom:0">Execution Environment</div>
+          <div class="mode-toggle" role="group" aria-label="Execution mode">
+            <button id="mode-local-btn" class="active" onclick="setExecutionMode('local')">Local (venv)</button>
+            <button id="mode-cluster-btn" onclick="setExecutionMode('cluster')">Clúster COMPSs (Slurm)</button>
+          </div>
+        </div>
+
+        <div id="cluster-panel" style="display:none;margin-top:10px">
+          <div class="cluster-grid">
+            <div class="cluster-field">
+              <label for="cluster-host">Clúster (Host SSH)</label>
+              <input id="cluster-host" type="text" value="iocex.upc.edu" onchange="saveClusterConfig()">
+            </div>
+            <div class="cluster-field" style="max-width:110px">
+              <label for="cluster-port">Port SSH</label>
+              <input id="cluster-port" type="number" value="1022" min="1" max="65535" onchange="saveClusterConfig()">
+            </div>
+            <div class="cluster-field">
+              <label for="cluster-user">Usuari del clúster</label>
+              <input id="cluster-user" type="text" placeholder="nom.cognom" onchange="saveClusterConfig()">
+            </div>
+            <div class="cluster-field">
+              <label for="cluster-partition">Partició Slurm</label>
+              <input id="cluster-partition" type="text" value="dops" onchange="saveClusterConfig()">
+            </div>
+            <div class="cluster-field">
+              <label for="cluster-max-machines">Màx. màquines</label>
+              <input id="cluster-max-machines" type="number" value="5" min="1" max="64" onchange="saveClusterConfig()">
+            </div>
+            <div class="cluster-field">
+              <label for="cluster-cores">Cores / màquina</label>
+              <input id="cluster-cores" type="number" value="4" min="1" max="128" oninput="recalcClusterRam()" onchange="recalcClusterRam()">
+            </div>
+            <div class="cluster-field">
+              <label for="cluster-ram-per-core">RAM / core (GB)</label>
+              <input id="cluster-ram-per-core" type="number" value="4" min="1" max="64" step="1" oninput="recalcClusterRam()" onchange="recalcClusterRam()">
+            </div>
+            <div class="cluster-field">
+              <label for="cluster-ram">RAM / màquina (GB)</label>
+              <input id="cluster-ram" type="number" value="16" min="2" max="512" onchange="saveClusterConfig()">
+            </div>
+            <div class="cluster-field">
+              <label for="cluster-time">Temps màx. (min)</label>
+              <input id="cluster-time" type="number" value="30" min="2" max="1440" onchange="saveClusterConfig()">
+            </div>
+          </div>
+
+          <div class="cluster-actions">
+            <button id="cluster-connect-btn" class="btn btn-primary" onclick="connectAndInspectCluster()">Connectar i veure màquines</button>
+            <button id="cluster-ssh-btn" class="btn btn-secondary" onclick="openSshSetupModal()">Configurar clau SSH automàticament</button>
+            <button id="cluster-venv-btn" class="btn btn-secondary" onclick="bootstrapRemoteVenv()">Preparar venv (~/tensygrid_compss)</button>
+            <button class="btn btn-secondary" onclick="showGosXmlModal()">Exportar XML (GOS)</button>
+            <span id="cluster-conn-status" class="status-indicator idle" style="margin-left:auto">
+              <span>No connectat</span>
+            </span>
+          </div>
+
+          <div id="cluster-nodes-container" style="display:none">
+            <div id="cluster-summary-bar" class="cluster-summary-bar"></div>
+            <div id="cluster-ram-note" class="cluster-note" style="display:none"></div>
+            <div id="cluster-node-chips" class="node-chips"></div>
+            <div id="cluster-jobs-info" style="margin-top:8px;font-size:12px;color:var(--muted)"></div>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-title">Select Grid and Run Analysis</div>
         <div class="selector-panel">
@@ -989,12 +1189,38 @@
                 Contingency</button>
               <button id="cancel-contingency-btn" class="btn btn-danger" onclick="cancelContingency()"
                 style="display:none">Stop</button>
+              <button id="run-batch-n1-btn" class="btn btn-secondary" onclick="runBatchContingencies()"
+                title="Executa totes les contingències N-1 en paral·lel (distribuït amb PyCOMPSs en mode clúster)">Scan All N-1 (COMPSs)</button>
+              <button id="cancel-batch-n1-btn" class="btn btn-danger" onclick="cancelBatchContingencies()"
+                style="display:none">Stop N-1</button>
             </div>
             <div id="contingency-status" class="status-indicator idle">
               <span>Ready</span>
             </div>
             <span id="contingency-timer"
               style="display:none;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted);margin-left:10px;white-space:nowrap"></span>
+          </div>
+        </div>
+
+        <!-- Batch N-1 Results card -->
+        <div id="batch-n1-card" class="card" style="display:none">
+          <div class="card-title">N-1 Parallel Scan Summary <span id="batch-n1-meta" style="font-size:11px;font-weight:400;color:var(--muted);margin-left:8px"></span></div>
+          <div id="batch-n1-summary" class="cluster-summary-bar" style="margin-top:0;margin-bottom:12px"></div>
+          <div style="overflow-x:auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>Status</th>
+                  <th>Type</th>
+                  <th>Element</th>
+                  <th>Margin</th>
+                  <th>Worst ζ</th>
+                  <th>Worker</th>
+                  <th>Time (s)</th>
+                </tr>
+              </thead>
+              <tbody id="batch-n1-body"></tbody>
+            </table>
           </div>
         </div>
 
@@ -1239,15 +1465,29 @@
       document.getElementById('log-output').textContent = 'Starting analysis...\n';
 
       try {
+        const execCfg = getExecutionPayload();
+        if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
+          throw new Error("Introdueix el nom d'usuari del clúster abans d'executar.");
+        }
         const res = await fetch('/api/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ grid_filename: gridFilename, study_type: studyType }),
+          body: JSON.stringify({
+            grid_filename: gridFilename,
+            study_type: studyType,
+            ...execCfg,
+          }),
         });
 
         if (!res.ok) {
           const err = await res.json();
           throw new Error(err.detail || 'Failed to start analysis');
+        }
+        const startInfo = await res.json();
+        if (startInfo.mode === 'cluster') {
+          document.getElementById('log-output').textContent =
+            `Enviat a Slurm/COMPSs (Job ID: ${startInfo.job_id}, nodes: ${startInfo.num_nodes}, cores/node: ${startInfo.cores_per_node}, RAM: ${startInfo.node_memory_mb} MB)\n` +
+            (startInfo.ram_adjustment_note ? `Nota RAM: ${startInfo.ram_adjustment_note}\n` : '');
         }
 
         pollStatus();
@@ -1287,7 +1527,10 @@
         const status = await res.json();
 
         if (status.status === 'running') {
-          setTimeout(pollStatus, 1000);
+          if (status.mode === 'cluster') {
+            statusEl.innerHTML = `<span class="spinner"></span><span>COMPSs Job ${status.job_id || ''} — ${status.slurm_state || 'RUNNING'} (${status.nodes || '?'} nodes${status.elapsed ? ', ' + status.elapsed : ''})</span>`;
+          }
+          setTimeout(pollStatus, status.mode === 'cluster' ? 2500 : 1000);
         } else if (status.status === 'completed') {
           stopSimulationTimer();
           statusEl.className = 'status-indicator completed';
@@ -2038,6 +2281,10 @@
       contingencyBeforeData = currentData;
 
       try {
+        const execCfg = getExecutionPayload();
+        if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
+          throw new Error("Introdueix el nom d'usuari del clúster abans d'executar.");
+        }
         const res = await fetch('/api/run-contingency', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2046,6 +2293,7 @@
             contingency_type: type,
             contingency_element: element,
             study_type: currentData.study || 'RMS',
+            ...execCfg,
           }),
         });
 
@@ -2090,8 +2338,13 @@
         const status = await res.json();
 
         if (status.status === 'running') {
-          statusEl.innerHTML = '<span class="spinner"></span><span>Running contingency analysis...</span>';
-          setTimeout(pollContingencyStatus, 1000);
+          if (status.mode === 'cluster') {
+            statusEl.innerHTML = `<span class="spinner"></span><span>COMPSs Job ${status.job_id || ''} — ${status.slurm_state || 'RUNNING'}...</span>`;
+            setTimeout(pollContingencyStatus, 2500);
+          } else {
+            statusEl.innerHTML = '<span class="spinner"></span><span>Running contingency analysis...</span>';
+            setTimeout(pollContingencyStatus, 1000);
+          }
         } else if (status.status === 'completed') {
           stopContingencyTimer();
           contingencyAfterData = status.data;
@@ -2353,6 +2606,462 @@
 
     loadGrids();
     loadResults();
+    initClusterConfig();
+
+    // ---------------- Cluster / COMPSs Config & localStorage ----------------
+    const CLUSTER_STORAGE_KEY = 'tensygrid_cluster_config_v3';
+    let currentExecutionMode = 'local';
+
+    function recalcClusterRam() {
+      const cores = Math.max(1, parseInt(document.getElementById('cluster-cores').value, 10) || 4);
+      const ramPerCore = Math.max(1, parseInt(document.getElementById('cluster-ram-per-core').value, 10) || 4);
+      document.getElementById('cluster-ram').value = cores * ramPerCore;
+      saveClusterConfig();
+    }
+
+    function getClusterConfig() {
+      const cores = Math.max(1, parseInt(document.getElementById('cluster-cores').value, 10) || 4);
+      const ramPerCore = Math.max(1, parseInt(document.getElementById('cluster-ram-per-core').value, 10) || 4);
+      const ramGb = Math.max(2, parseInt(document.getElementById('cluster-ram').value, 10) || (cores * ramPerCore));
+      return {
+        host: (document.getElementById('cluster-host').value || 'iocex.upc.edu').trim(),
+        port: parseInt(document.getElementById('cluster-port').value, 10) || 1022,
+        username: (document.getElementById('cluster-user').value || '').trim(),
+        partition: (document.getElementById('cluster-partition').value || 'dops').trim(),
+        max_machines: Math.max(1, parseInt(document.getElementById('cluster-max-machines').value, 10) || 5),
+        cores_per_node: cores,
+        ram_per_core_gb: ramPerCore,
+        ram_gb: ramGb,
+        exec_time_min: Math.max(2, parseInt(document.getElementById('cluster-time').value, 10) || 30),
+      };
+    }
+
+    function getExecutionPayload() {
+      return {
+        execution_mode: currentExecutionMode,
+        cluster: currentExecutionMode === 'cluster' ? getClusterConfig() : null,
+      };
+    }
+
+    function saveClusterConfig() {
+      const data = {
+        execution_mode: currentExecutionMode,
+        ...getClusterConfig(),
+      };
+      try {
+        localStorage.setItem(CLUSTER_STORAGE_KEY, JSON.stringify(data));
+      } catch (e) {
+        console.warn('Could not save cluster config to localStorage:', e);
+      }
+    }
+
+    function setExecutionMode(mode) {
+      currentExecutionMode = mode === 'cluster' ? 'cluster' : 'local';
+      document.getElementById('mode-local-btn').classList.toggle('active', currentExecutionMode === 'local');
+      document.getElementById('mode-cluster-btn').classList.toggle('active', currentExecutionMode === 'cluster');
+      document.getElementById('cluster-panel').style.display = currentExecutionMode === 'cluster' ? 'block' : 'none';
+      saveClusterConfig();
+    }
+
+    function initClusterConfig() {
+      try {
+        const raw = localStorage.getItem(CLUSTER_STORAGE_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw);
+          if (saved.host) document.getElementById('cluster-host').value = saved.host;
+          if (saved.port) document.getElementById('cluster-port').value = saved.port;
+          if (saved.username) document.getElementById('cluster-user').value = saved.username;
+          if (saved.partition) document.getElementById('cluster-partition').value = saved.partition;
+          if (saved.max_machines) document.getElementById('cluster-max-machines').value = saved.max_machines;
+          if (saved.cores_per_node) document.getElementById('cluster-cores').value = saved.cores_per_node;
+          if (saved.ram_per_core_gb) document.getElementById('cluster-ram-per-core').value = saved.ram_per_core_gb;
+          if (saved.ram_gb) document.getElementById('cluster-ram').value = saved.ram_gb;
+          else recalcClusterRam();
+          if (saved.exec_time_min) document.getElementById('cluster-time').value = saved.exec_time_min;
+          if (saved.execution_mode === 'cluster') {
+            setExecutionMode('cluster');
+            if (saved.username) {
+              connectAndInspectCluster();
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('Could not load saved cluster config:', e);
+      }
+    }
+
+    async function connectAndInspectCluster() {
+      saveClusterConfig();
+      const cfg = getClusterConfig();
+      const statusEl = document.getElementById('cluster-conn-status');
+      const btn = document.getElementById('cluster-connect-btn');
+
+      if (!cfg.username) {
+        statusEl.className = 'status-indicator failed';
+        statusEl.innerHTML = '<span>Introdueix el nom d\'usuari</span>';
+        return;
+      }
+
+      btn.disabled = true;
+      statusEl.className = 'status-indicator running';
+      statusEl.innerHTML = '<span class="spinner"></span><span>Connectant al clúster...</span>';
+
+      try {
+        const sshRes = await fetch('/api/cluster/ssh/status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg),
+        });
+        const ssh = await sshRes.json();
+
+        if (!ssh.connected) {
+          statusEl.className = 'status-indicator failed';
+          statusEl.innerHTML = `<span>${ssh.message}</span>`;
+          document.getElementById('cluster-nodes-container').style.display = 'none';
+          return;
+        }
+
+        const [nodesRes, envRes] = await Promise.all([
+          fetch('/api/cluster/nodes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg),
+          }),
+          fetch('/api/cluster/env/status', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg),
+          }),
+        ]);
+
+        if (!nodesRes.ok) {
+          const err = await nodesRes.json();
+          throw new Error(err.detail || 'Error consultant Slurm');
+        }
+        const nodesData = await nodesRes.json();
+        const envData = envRes.ok ? await envRes.json() : { ready: false };
+
+        statusEl.className = 'status-indicator completed';
+        const venvBadge = envData.ready ? 'venv preparat' : 'venv pendent';
+        statusEl.innerHTML = `<span>Connectat (${cfg.username}@${cfg.host}) · ${venvBadge}</span>`;
+        renderClusterNodes(nodesData);
+      } catch (e) {
+        statusEl.className = 'status-indicator failed';
+        statusEl.innerHTML = `<span>Error: ${e.message}</span>`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderClusterNodes(data) {
+      const container = document.getElementById('cluster-nodes-container');
+      const summaryBar = document.getElementById('cluster-summary-bar');
+      const ramNote = document.getElementById('cluster-ram-note');
+      const chips = document.getElementById('cluster-node-chips');
+      const jobsInfo = document.getElementById('cluster-jobs-info');
+
+      const s = data.summary || {};
+      container.style.display = 'block';
+      summaryBar.innerHTML = `
+        <div class="cluster-stat"><strong>${s.available_nodes ?? 0}</strong> / ${s.total_nodes ?? 0} màquines disponibles</div>
+        <div class="cluster-stat" style="border-color:#10b981"><strong>${s.matching_nodes ?? 0}</strong> compatibles (${s.requested_cores}c · ${Math.round((s.effective_ram_mb || 0) / 1024 * 10) / 10} GiB)</div>
+        <div class="cluster-stat"><strong>${s.total_idle_cpus ?? 0}</strong> CPUs lliures</div>
+        <div class="cluster-stat"><strong>${s.alloc_nodes ?? 0}</strong> ocupades</div>
+      `;
+
+      if (s.ram_adjustment_note) {
+        ramNote.style.display = 'block';
+        ramNote.textContent = s.ram_adjustment_note;
+      } else {
+        ramNote.style.display = 'none';
+      }
+
+      chips.innerHTML = (data.nodes || []).map(n => {
+        const cls = n.state === 'idle' ? 'idle' : (n.state === 'mix' ? 'mix' : (n.state === 'down' ? 'down' : 'alloc'));
+        const fitMark = n.fits_request ? ' ✓' : '';
+        return `<span class="node-chip ${cls}" title="Estat: ${n.raw_state} | CPUs lliures: ${n.cpus_idle}/${n.cpus_total} | RAM: ${n.memory_mb} MB">${n.name} (${n.cpus_idle}/${n.cpus_total}c · ${n.memory_gb}G)${fitMark}</span>`;
+      }).join('');
+
+      if (data.user_jobs && data.user_jobs.length > 0) {
+        jobsInfo.innerHTML = '<strong>Treballs actius a Slurm:</strong> ' + data.user_jobs
+          .map(j => `#${j.job_id} ${j.name} (${j.state}, ${j.nodes}n, ${j.time})`).join(' · ');
+      } else {
+        jobsInfo.textContent = 'Cap treball actiu a Slurm per aquest usuari.';
+      }
+    }
+
+    async function bootstrapRemoteVenv() {
+      saveClusterConfig();
+      const cfg = getClusterConfig();
+      if (!cfg.username) {
+        alert("Introdueix el nom d'usuari del clúster primer.");
+        return;
+      }
+      const btn = document.getElementById('cluster-venv-btn');
+      const statusEl = document.getElementById('cluster-conn-status');
+      btn.disabled = true;
+      statusEl.className = 'status-indicator running';
+      statusEl.innerHTML = '<span class="spinner"></span><span>Preparant ~/tensygrid_compss/.venv al clúster (pot trigar 1-2 min el primer cop)...</span>';
+      try {
+        const res = await fetch('/api/cluster/env/bootstrap', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Error preparant el venv');
+        statusEl.className = 'status-indicator completed';
+        statusEl.innerHTML = `<span>Entorn preparat a ${data.remote_venv}</span>`;
+      } catch (e) {
+        statusEl.className = 'status-indicator failed';
+        statusEl.innerHTML = `<span>Error venv: ${e.message}</span>`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function openSshSetupModal() {
+      saveClusterConfig();
+      const cfg = getClusterConfig();
+      document.getElementById('ssh-modal-host').textContent = `${cfg.username || '<usuari>'}@${cfg.host}:${cfg.port}`;
+      document.getElementById('ssh-password-input').value = '';
+      document.getElementById('ssh-setup-msg').textContent = '';
+      document.getElementById('ssh-pubkey-box').style.display = 'none';
+      document.getElementById('ssh-overlay').classList.add('visible');
+    }
+
+    function closeSshModal() {
+      document.getElementById('ssh-password-input').value = '';
+      document.getElementById('ssh-overlay').classList.remove('visible');
+    }
+
+    async function submitSshSetup() {
+      const cfg = getClusterConfig();
+      const password = document.getElementById('ssh-password-input').value;
+      const msgEl = document.getElementById('ssh-setup-msg');
+      const btn = document.getElementById('ssh-setup-submit-btn');
+
+      if (!cfg.username) {
+        msgEl.style.color = 'var(--red)';
+        msgEl.textContent = "Introdueix primer el nom d'usuari del clúster.";
+        return;
+      }
+      if (!password) {
+        msgEl.style.color = 'var(--red)';
+        msgEl.textContent = 'Introdueix la contrasenya del clúster (només s\'usa un sol cop).';
+        return;
+      }
+
+      btn.disabled = true;
+      msgEl.style.color = 'var(--muted)';
+      msgEl.textContent = 'Generant clau Ed25519 i instal·lant-la a ~/.ssh/authorized_keys del clúster...';
+
+      try {
+        const res = await fetch('/api/cluster/ssh/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            host: cfg.host,
+            port: cfg.port,
+            username: cfg.username,
+            password,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Error configurant la clau SSH');
+        document.getElementById('ssh-password-input').value = '';
+        msgEl.style.color = 'var(--green)';
+        msgEl.textContent = data.message || 'Clau SSH instal·lada i verificada!';
+        setTimeout(() => {
+          closeSshModal();
+          connectAndInspectCluster();
+        }, 900);
+      } catch (e) {
+        msgEl.style.color = 'var(--red)';
+        msgEl.textContent = e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function revealPublicKey() {
+      const box = document.getElementById('ssh-pubkey-box');
+      const pre = document.getElementById('ssh-pubkey-text');
+      try {
+        const res = await fetch('/api/cluster/ssh/public-key');
+        const data = await res.json();
+        pre.textContent = data.public_key || 'No s\'ha pogut generar la clau pública.';
+        box.style.display = 'block';
+      } catch (e) {
+        pre.textContent = 'Error: ' + e.message;
+        box.style.display = 'block';
+      }
+    }
+
+    async function showGosXmlModal() {
+      saveClusterConfig();
+      const cfg = getClusterConfig();
+      if (!cfg.username) {
+        alert("Introdueix primer el nom d'usuari del clúster.");
+        return;
+      }
+      try {
+        const res = await fetch('/api/cluster/gos-xml', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Error generant XML');
+        document.getElementById('info-modal-title').textContent = 'COMPSs GOS XML (Opcional si tens COMPSs local)';
+        const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        document.getElementById('info-modal-body').innerHTML = `
+          <p>Aquests fitxers permeten usar <code>runcompss --comm="es.bsc.compss.gos.master.GOSAdaptor"</code> si tens COMPSs 4.0.0 instal·lat localment:</p>
+          <p><strong>resources.xml</strong></p>
+          <pre style="background:#f1f5f9;padding:10px;border-radius:6px;overflow:auto;font-size:11px;max-height:180px">${esc(data.resources_xml)}</pre>
+          <p style="margin-top:10px"><strong>project.xml</strong></p>
+          <pre style="background:#f1f5f9;padding:10px;border-radius:6px;overflow:auto;font-size:11px;max-height:180px">${esc(data.project_xml)}</pre>
+        `;
+        document.getElementById('info-overlay').classList.add('visible');
+      } catch (e) {
+        alert('Error: ' + e.message);
+      }
+    }
+
+    // ---------------- Batch N-1 Parallel Contingency Scan ----------------
+    async function runBatchContingencies() {
+      if (!currentData) {
+        alert('No baseline data available');
+        return;
+      }
+      const btn = document.getElementById('run-batch-n1-btn');
+      const cancelBtn = document.getElementById('cancel-batch-n1-btn');
+      const statusEl = document.getElementById('contingency-status');
+
+      btn.disabled = true;
+      cancelBtn.style.display = 'inline-flex';
+      statusEl.className = 'status-indicator running';
+      statusEl.innerHTML = '<span class="spinner"></span><span>Starting parallel N-1 scan...</span>';
+      startContingencyTimer();
+
+      try {
+        const execCfg = getExecutionPayload();
+        if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
+          throw new Error("Introdueix el nom d'usuari del clúster abans d'executar.");
+        }
+        const res = await fetch('/api/run-contingency-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            grid_filename: currentData.grid_name,
+            study_type: currentData.study || 'RMS',
+            types: ['generator', 'line', 'transformer'],
+            ...execCfg,
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || 'Failed to start N-1 scan');
+        }
+        pollBatchContingencyStatus();
+      } catch (e) {
+        stopContingencyTimer();
+        statusEl.className = 'status-indicator failed';
+        statusEl.innerHTML = '<span>Failed: ' + e.message + '</span>';
+        btn.disabled = false;
+        cancelBtn.style.display = 'none';
+      }
+    }
+
+    async function cancelBatchContingencies() {
+      try {
+        await fetch('/api/cancel-contingency-batch', { method: 'POST' });
+      } catch (e) {
+        console.error('Cancel batch N-1 error:', e);
+      }
+      document.getElementById('run-batch-n1-btn').disabled = false;
+      document.getElementById('cancel-batch-n1-btn').style.display = 'none';
+      const statusEl = document.getElementById('contingency-status');
+      statusEl.className = 'status-indicator idle';
+      statusEl.innerHTML = '<span>N-1 scan cancelled</span>';
+      stopContingencyTimer();
+    }
+
+    async function pollBatchContingencyStatus() {
+      const btn = document.getElementById('run-batch-n1-btn');
+      const cancelBtn = document.getElementById('cancel-batch-n1-btn');
+      const statusEl = document.getElementById('contingency-status');
+
+      try {
+        const res = await fetch('/api/contingency-batch-status');
+        const st = await res.json();
+        if (st.status === 'running') {
+          if (st.mode === 'cluster') {
+            statusEl.innerHTML = `<span class="spinner"></span><span>N-1 COMPSs Job ${st.job_id || ''} — ${st.slurm_state || 'RUNNING'} (${st.nodes || '?'} nodes)...</span>`;
+            setTimeout(pollBatchContingencyStatus, 2500);
+          } else {
+            statusEl.innerHTML = '<span class="spinner"></span><span>Running N-1 scan locally...</span>';
+            setTimeout(pollBatchContingencyStatus, 1000);
+          }
+        } else if (st.status === 'completed' && st.data) {
+          stopContingencyTimer();
+          renderBatchN1Results(st.data);
+          statusEl.className = 'status-indicator completed';
+          statusEl.innerHTML = `<span>N-1 scan completed (${st.data.total_contingencies} cases in ${st.data.elapsed_seconds}s)</span>`;
+          btn.disabled = false;
+          cancelBtn.style.display = 'none';
+        } else if (st.status === 'failed') {
+          stopContingencyTimer();
+          statusEl.className = 'status-indicator failed';
+          statusEl.innerHTML = '<span>N-1 scan failed: ' + (st.stderr || 'Unknown error') + '</span>';
+          btn.disabled = false;
+          cancelBtn.style.display = 'none';
+        } else {
+          stopContingencyTimer();
+          btn.disabled = false;
+          cancelBtn.style.display = 'none';
+        }
+      } catch (e) {
+        console.error('Error polling batch N-1 status:', e);
+        setTimeout(pollBatchContingencyStatus, 2500);
+      }
+    }
+
+    function renderBatchN1Results(data) {
+      const card = document.getElementById('batch-n1-card');
+      const meta = document.getElementById('batch-n1-meta');
+      const summary = document.getElementById('batch-n1-summary');
+      const tbody = document.getElementById('batch-n1-body');
+
+      card.style.display = 'block';
+      const workers = (data.workers_used || []).join(', ') || 'local';
+      meta.textContent = `${data.study} · ${data.compss_active ? 'PyCOMPSs' : 'Local'} · Workers: ${workers}`;
+
+      summary.innerHTML = `
+        <div class="cluster-stat"><strong>${data.total_contingencies}</strong> Total N-1</div>
+        <div class="cluster-stat" style="border-color:var(--red);color:var(--red)"><strong>${data.unstable_count}</strong> Unstable</div>
+        <div class="cluster-stat" style="border-color:var(--yellow)"><strong>${data.marginal_count}</strong> Marginal</div>
+        <div class="cluster-stat" style="border-color:var(--green);color:var(--green)"><strong>${data.stable_count}</strong> Stable</div>
+        <div class="cluster-stat"><strong>${data.elapsed_seconds}s</strong> Wall time</div>
+      `;
+
+      tbody.innerHTML = (data.contingencies || []).map(c => {
+        const badgeColor = c.status === 'UNSTABLE' ? 'var(--red)' : (c.status === 'MARGINAL' ? 'var(--yellow)' : (c.status === 'STABLE' ? 'var(--green)' : 'var(--muted)'));
+        const marginTxt = c.margin !== null && c.margin !== undefined ? c.margin.toExponential(3) : (c.error ? 'ERR' : '—');
+        const dampTxt = c.worst_damping !== null && c.worst_damping !== undefined ? (c.worst_damping * 100).toFixed(2) + '%' : '—';
+        return `
+          <tr title="${c.error || ''}">
+            <td><strong style="color:${badgeColor}">${c.status}</strong></td>
+            <td>${c.contingency_type}</td>
+            <td>${c.element_name} <span style="color:var(--muted);font-size:11px">(${c.element_id})</span></td>
+            <td>${marginTxt}</td>
+            <td>${dampTxt}</td>
+            <td>${c.worker || '—'}</td>
+            <td>${c.elapsed_seconds ?? '—'}</td>
+          </tr>
+        `;
+      }).join('');
+    }
 
     // On page load, check if a analysis or contingency was already running
     // (e.g. after a page refresh) and resume the UI state accordingly.
@@ -2463,6 +3172,30 @@
       <button class="info-modal-close" onclick="closeInfo()">&times;</button>
       <div id="info-modal-title" class="info-modal-title"></div>
       <div id="info-modal-body" class="info-modal-body"></div>
+    </div>
+  </div>
+
+  <div id="ssh-overlay" class="info-overlay" onclick="if(event.target===this)closeSshModal()">
+    <div class="info-modal" style="max-width:480px">
+      <button class="info-modal-close" onclick="closeSshModal()">&times;</button>
+      <div class="info-modal-title">Configuració automàtica de clau SSH</div>
+      <div class="info-modal-body">
+        <p>Es generarà una clau <code>Ed25519</code> local i s'instal·larà automàticament a <strong id="ssh-modal-host"></strong>.</p>
+        <p style="font-size:12px;color:var(--muted)">La contrasenya només s'utilitza aquest sol cop per copiar la clau pública i <strong>mai no es guarda</strong>.</p>
+        <div class="cluster-field" style="margin-top:12px">
+          <label for="ssh-password-input">Contrasenya del clúster</label>
+          <input id="ssh-password-input" type="password" placeholder="••••••••" onkeydown="if(event.key==='Enter')submitSshSetup()">
+        </div>
+        <div id="ssh-setup-msg" style="margin-top:10px;font-size:12px;min-height:18px"></div>
+        <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+          <button id="ssh-setup-submit-btn" class="btn btn-primary" onclick="submitSshSetup()">Generar i autoritzar clau</button>
+          <button class="btn btn-secondary" onclick="revealPublicKey()">Veure clau pública (manual)</button>
+        </div>
+        <div id="ssh-pubkey-box" style="display:none;margin-top:12px">
+          <div style="font-size:11px;color:var(--muted);margin-bottom:4px">Si prefereixes copiar-la manualment a <code>~/.ssh/authorized_keys</code> del clúster:</div>
+          <pre id="ssh-pubkey-text" style="background:#f1f5f9;padding:8px;border-radius:6px;font-size:11px;overflow:auto;user-select:all"></pre>
+        </div>
+      </div>
     </div>
   </div>
 
