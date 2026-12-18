@@ -12,10 +12,14 @@ from .slurm_inspector import inspect_cluster, compute_safe_node_memory_mb
 from .remote_env import check_remote_env, ensure_remote_env
 from .compss_runner import (
     RemoteJob,
+    build_resume_job,
     cancel_compss_job,
     clear_excluded_nodes,
+    delete_remote_run,
+    download_remote_run_result,
     generate_gos_xml,
     get_excluded_nodes,
+    list_remote_runs,
     mark_excluded_nodes,
     poll_compss_job,
     prioritize_remote_contingency,
@@ -46,4 +50,8 @@ __all__ = [
     "clear_excluded_nodes",
     "prioritize_remote_contingency",
     "read_remote_partial_contingency",
+    "list_remote_runs",
+    "download_remote_run_result",
+    "build_resume_job",
+    "delete_remote_run",
 ]

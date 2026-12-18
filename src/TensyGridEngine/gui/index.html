@@ -1136,6 +1136,18 @@
         </div>
       </div>
 
+      <div id="cluster-runs-card" class="card" style="display:none">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <div class="card-title" style="margin-bottom:0">Cluster Runs &amp; Pending Results <span style="font-size:11px;font-weight:400;color:var(--muted);margin-left:6px">~/tensygrid_compss/runs</span></div>
+          <button class="btn btn-secondary" style="padding:4px 10px;font-size:12px" onclick="loadClusterRuns()">Refresh</button>
+        </div>
+        <div id="cluster-runs-list" class="results-list">
+          <div class="empty-state">
+            <div class="empty-state-text">Connect to the cluster to inspect remote runs.</div>
+          </div>
+        </div>
+      </div>
+
       <div id="log-card" class="card" style="display:none">
         <div class="card-title">Analysis Output</div>
         <div id="log-output" class="log-output"></div>
@@ -3065,6 +3077,7 @@
         statusEl.innerHTML = `<span>Connected (${cfg.username}@${cfg.host}) · ${venvBadge}</span>`;
         renderClusterNodes(nodesData);
         startClusterAutoRefresh();
+        loadClusterRuns();
       } catch (e) {
         stopClusterAutoRefresh();
         statusEl.className = 'status-indicator failed';
@@ -3195,6 +3208,137 @@
         refreshClusterNodesSilent();
       } catch (e) {
         console.error('Error clearing excluded nodes:', e);
+      }
+    }
+
+    async function loadClusterRuns() {
+      const cfg = getClusterConfig();
+      const card = document.getElementById('cluster-runs-card');
+      const list = document.getElementById('cluster-runs-list');
+      if (!cfg.username || currentExecutionMode !== 'cluster') {
+        if (card) card.style.display = 'none';
+        return;
+      }
+      card.style.display = 'block';
+      try {
+        const res = await fetch('/api/cluster/runs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg),
+        });
+        if (!res.ok) throw new Error('Failed to fetch remote runs');
+        const runs = await res.json();
+        if (!runs || runs.length === 0) {
+          list.innerHTML = '<div class="empty-state"><div class="empty-state-text">No cluster runs found in ~/tensygrid_compss/runs</div></div>';
+          return;
+        }
+        list.innerHTML = runs.map(r => {
+          const isRunning = r.slurm_state === 'RUNNING' || r.slurm_state === 'PENDING';
+          const badgeColor = isRunning ? 'var(--blue)' : (r.slurm_state === 'COMPLETED' ? 'var(--green)' : 'var(--muted)');
+          const when = r.modified ? new Date(r.modified * 1000).toLocaleString() : '';
+          const kindLabel = r.kind === 'contingency_batch' ? 'N-1 Scan' : (r.kind === 'contingency' ? 'Contingency' : 'Analysis');
+          const dlBadge = r.already_downloaded ? '<span style="font-size:11px;color:var(--green);margin-left:6px">✓ Downloaded</span>' : (r.tensygrid_name || r.has_batch_json ? '<span style="font-size:11px;color:#d97706;margin-left:6px">Pending download</span>' : '');
+          let actionBtns = '';
+          if (isRunning) {
+            actionBtns += `<button class="btn btn-primary" style="padding:4px 10px;font-size:12px" onclick="resumeClusterRun('${r.run_id}')">Resume</button>`;
+          } else if (r.tensygrid_name) {
+            actionBtns += `<button class="btn btn-secondary" style="padding:4px 10px;font-size:12px" onclick="loadClusterRun('${r.run_id}')">${r.already_downloaded ? 'Open' : 'Download & Open'}</button>`;
+          } else if (r.has_batch_json) {
+            actionBtns += `<button class="btn btn-secondary" style="padding:4px 10px;font-size:12px" onclick="loadClusterRun('${r.run_id}')">Load N-1 Table</button>`;
+          }
+          actionBtns += `<button class="btn btn-danger" style="padding:4px 10px;font-size:12px;margin-left:6px" onclick="deleteClusterRun('${r.run_id}')">Delete</button>`;
+          return `
+            <div class="result-item" style="cursor:default">
+              <div class="result-info">
+                <div class="result-name">
+                  <strong style="color:${badgeColor}">${r.slurm_state}</strong> · ${kindLabel} — ${r.grid_filename || r.run_id}
+                  <span style="font-size:11px;color:var(--muted);margin-left:6px">[${r.study_type}${r.job_id ? ' · #' + r.job_id : ''}]</span>${dlBadge}
+                </div>
+                <div class="result-meta">${r.run_id} · ${when}</div>
+              </div>
+              <div style="display:flex;align-items:center">${actionBtns}</div>
+            </div>
+          `;
+        }).join('');
+      } catch (e) {
+        list.innerHTML = `<div class="empty-state"><div class="empty-state-text">Error loading cluster runs: ${e.message}</div></div>`;
+      }
+    }
+
+    async function loadClusterRun(runId) {
+      const cfg = getClusterConfig();
+      showToast(`Downloading result from ${runId}...`, 'info');
+      try {
+        const res = await fetch('/api/cluster/runs/load', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ host: cfg.host, port: cfg.port, username: cfg.username, run_id: runId }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Failed to load remote run');
+        if (data.kind === 'simulation') {
+          await loadResults();
+          await loadResult(data.filename, null);
+          showToast(`Downloaded & opened ${data.filename}`, 'success');
+          loadClusterRuns();
+        } else if (data.kind === 'contingency_batch') {
+          const contTab = document.querySelector('.tab[data-tab="contingencies"]');
+          if (contTab) contTab.click();
+          document.getElementById('no-results-contingencies').style.display = 'none';
+          document.getElementById('contingencies-content').style.display = 'block';
+          renderBatchN1Results(data.data);
+          showToast(`Loaded N-1 scan (${data.data.completed_count}/${data.data.total_contingencies})`, 'success');
+        }
+      } catch (e) {
+        showToast('Load error: ' + e.message, 'error');
+      }
+    }
+
+    async function resumeClusterRun(runId) {
+      const cfg = getClusterConfig();
+      try {
+        const res = await fetch('/api/cluster/runs/resume', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ host: cfg.host, port: cfg.port, username: cfg.username, run_id: runId }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Failed to resume run');
+        showToast(`Resumed tracking Slurm Job #${data.job_id}`, 'success');
+        if (data.kind === 'contingency_batch') {
+          const contTab = document.querySelector('.tab[data-tab="contingencies"]');
+          if (contTab) contTab.click();
+          document.getElementById('no-results-contingencies').style.display = 'none';
+          document.getElementById('contingencies-content').style.display = 'block';
+          document.getElementById('run-batch-n1-btn').disabled = true;
+          document.getElementById('cancel-batch-n1-btn').style.display = 'inline-flex';
+          pollBatchContingencyStatus();
+        } else {
+          document.getElementById('run-btn').disabled = true;
+          document.getElementById('cancel-btn').style.display = 'inline-flex';
+          document.getElementById('log-card').style.display = 'block';
+          pollStatus();
+        }
+      } catch (e) {
+        showToast('Resume error: ' + e.message, 'error');
+      }
+    }
+
+    async function deleteClusterRun(runId) {
+      if (!confirm(`Delete remote cluster run "${runId}" from ~/tensygrid_compss/runs?`)) return;
+      const cfg = getClusterConfig();
+      try {
+        const res = await fetch('/api/cluster/runs/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ host: cfg.host, port: cfg.port, username: cfg.username, run_id: runId }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Failed to delete remote run');
+        showToast(`Deleted remote run ${runId}`, 'warn');
+        loadClusterRuns();
+      } catch (e) {
+        showToast('Delete error: ' + e.message, 'error');
       }
     }
 

@@ -23,15 +23,19 @@ if str(GUI_DIR) not in sys.path:
 
 from cluster import (
     RemoteJob,
+    build_resume_job,
     cancel_compss_job,
     check_remote_env,
     check_ssh_status,
     clear_excluded_nodes,
+    delete_remote_run,
+    download_remote_run_result,
     ensure_remote_env,
     generate_gos_xml,
     get_excluded_nodes,
     get_or_create_local_key,
     inspect_cluster,
+    list_remote_runs,
     poll_compss_job,
     prioritize_remote_contingency,
     read_remote_partial_contingency,
@@ -134,6 +138,13 @@ class ClusterConfigPayload(BaseModel):
 
 class PrioritizeRequest(BaseModel):
     element_id: str
+
+
+class ClusterRunActionRequest(BaseModel):
+    host: str = "iocex.upc.edu"
+    port: int = 1022
+    username: str
+    run_id: str
 
 
 class SSHSetupRequest(BaseModel):
@@ -506,6 +517,85 @@ async def cluster_nodes(cfg: ClusterConfigPayload):
 @app.post("/api/cluster/excluded/clear")
 async def cluster_clear_excluded(cfg: ClusterConfigPayload):
     return {"excluded_nodes": clear_excluded_nodes(cfg.host)}
+
+
+@app.post("/api/cluster/runs")
+async def cluster_list_runs(cfg: ClusterConfigPayload):
+    if not cfg.username:
+        raise HTTPException(status_code=400, detail="Cluster username is required.")
+    try:
+        return await asyncio.to_thread(
+            list_remote_runs,
+            cfg.host,
+            cfg.port,
+            cfg.username,
+            PRECOMPUTED_DIR,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post("/api/cluster/runs/load")
+async def cluster_load_run(req: ClusterRunActionRequest):
+    global _last_batch_remote_job, _last_batch_local_dir
+    try:
+        res = await asyncio.to_thread(
+            download_remote_run_result,
+            req.host,
+            req.port,
+            req.username,
+            req.run_id,
+            PRECOMPUTED_DIR,
+        )
+        if res["kind"] == "contingency_batch":
+            _last_batch_remote_job = res.pop("job", None)
+            _last_batch_local_dir = None
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/cluster/runs/resume")
+async def cluster_resume_run(req: ClusterRunActionRequest):
+    global _running_remote_job, _current_grid, _batch_remote_job, _last_batch_remote_job, _batch_info
+    try:
+        job = await asyncio.to_thread(
+            build_resume_job,
+            req.host,
+            req.port,
+            req.username,
+            req.run_id,
+        )
+        if job.kind == "contingency_batch":
+            _batch_remote_job = job
+            _last_batch_remote_job = job
+            _batch_info = job.label
+        else:
+            _running_remote_job = job
+            _current_grid = job.grid_filename
+        return {
+            "status": "resumed",
+            "kind": job.kind,
+            "job_id": job.job_id,
+            "grid": job.grid_filename,
+            "study": job.study_type,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/cluster/runs/delete")
+async def cluster_delete_run(req: ClusterRunActionRequest):
+    try:
+        return await asyncio.to_thread(
+            delete_remote_run,
+            req.host,
+            req.port,
+            req.username,
+            req.run_id,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.post("/api/cluster/env/status")

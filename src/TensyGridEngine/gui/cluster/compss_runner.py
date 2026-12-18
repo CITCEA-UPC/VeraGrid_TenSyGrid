@@ -365,6 +365,19 @@ def submit_compss_job(
         job_id = _parse_slurm_job_id(combined)
         if not job_id:
             raise RuntimeError(f"Could not parse Slurm Job ID:\n{combined[-1000:]}")
+        _write_remote_job_meta(client, run_dir, {
+            "job_id": job_id,
+            "kind": kind,
+            "engine": "compss",
+            "grid_filename": grid_filename,
+            "study_type": study_type,
+            "label": label,
+            "num_nodes": int(num_nodes),
+            "cores_per_node": int(cores_per_node),
+            "node_memory_mb": int(safe_ram_mb),
+            "result_json_name": result_json_name,
+            "started_at": time.time(),
+        })
     finally:
         try:
             client.close()
@@ -871,6 +884,19 @@ def submit_sbatch_job(
         job_id = _parse_slurm_job_id(combined)
         if not job_id:
             raise RuntimeError(f"Could not parse Slurm Job ID from sbatch:\n{combined[-1000:]}")
+        _write_remote_job_meta(client, run_dir, {
+            "job_id": job_id,
+            "kind": kind,
+            "engine": "sbatch",
+            "grid_filename": grid_filename,
+            "study_type": study_type,
+            "label": label,
+            "num_nodes": 1,
+            "cores_per_node": int(chosen_cores),
+            "node_memory_mb": int(safe_ram_mb),
+            "result_json_name": result_json_name,
+            "started_at": time.time(),
+        })
     finally:
         try:
             client.close()
@@ -961,6 +987,253 @@ def read_remote_partial_contingency(job: RemoteJob, element_id: str) -> Optional
         return json.loads(out)
     except Exception:
         return None
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def _write_remote_job_meta(client: Any, run_dir: str, meta: dict[str, Any]) -> None:
+    """Persist job_meta.json inside run_dir so runs can be resumed or downloaded in future sessions."""
+    try:
+        sftp = client.open_sftp()
+        try:
+            with sftp.file(f"{run_dir}/job_meta.json", "w") as f:
+                f.write(json.dumps(meta))
+        finally:
+            sftp.close()
+    except Exception:
+        pass
+
+
+def list_remote_runs(
+    host: str,
+    port: int,
+    username: str,
+    local_precomputed_dir: Optional[Path] = None,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """List recent runs stored in ~/tensygrid_compss/runs/ with live Slurm status and artifacts."""
+    client = open_ssh_client(host=host, port=port, username=username, timeout=12)
+    try:
+        py_probe = (
+            "import glob, json, os, re, subprocess\n"
+            f"base = os.path.expanduser('~/{REMOTE_BASE_DIR_NAME}/runs')\n"
+            "if not os.path.isdir(base):\n"
+            "    print('[]'); raise SystemExit(0)\n"
+            "active = {}\n"
+            "try:\n"
+            "    out = subprocess.check_output(['squeue', '-h', '-u', os.environ.get('USER', ''), '-o', '%i|%T|%M|%D'], text=True, stderr=subprocess.DEVNULL)\n"
+            "    for line in out.splitlines():\n"
+            "        p = line.strip().split('|')\n"
+            "        if len(p) >= 2: active[p[0]] = p[1]\n"
+            "except Exception: pass\n"
+            f"entries = sorted([d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d))], key=lambda d: os.path.getmtime(os.path.join(base, d)), reverse=True)[:{int(limit)}]\n"
+            "rows = []\n"
+            "for d in entries:\n"
+            "    p = os.path.join(base, d)\n"
+            "    meta = {}\n"
+            "    mp = os.path.join(p, 'job_meta.json')\n"
+            "    if os.path.isfile(mp):\n"
+            "        try: meta = json.load(open(mp))\n"
+            "        except Exception: meta = {}\n"
+            "    tg = sorted(glob.glob(os.path.join(p, 'precomputed_builds', '*.tensygrid')), key=os.path.getmtime, reverse=True)\n"
+            "    bj = os.path.join(p, 'batch_n1_result.json')\n"
+            "    pj = os.path.join(p, 'progress.json')\n"
+            "    job_id = str(meta.get('job_id') or '')\n"
+            "    if not job_id:\n"
+            "        for lf in glob.glob(os.path.join(p, '*.out')):\n"
+            "            m = re.search(r'(?:compss|sbatch)-(\\d+)\\.out$', lf)\n"
+            "            if m: job_id = m.group(1); break\n"
+            "    kind = meta.get('kind') or ('contingency_batch' if (os.path.isfile(bj) or os.path.isfile(pj) or d.startswith('contingency_batch')) else ('contingency' if d.startswith('contingency') else 'simulation'))\n"
+            "    state = active.get(job_id, '')\n"
+            "    if not state:\n"
+            "        if tg or os.path.isfile(bj): state = 'COMPLETED'\n"
+            "        elif os.path.isfile(pj): state = 'PARTIAL'\n"
+            "        else: state = 'FINISHED'\n"
+            "    grid = meta.get('grid_filename') or ''\n"
+            "    study = meta.get('study_type') or ''\n"
+            "    if not grid and os.path.isfile(pj):\n"
+            "        try:\n"
+            "            pd = json.load(open(pj)); grid = pd.get('grid_name', ''); study = pd.get('study', '')\n"
+            "        except Exception: pass\n"
+            "    if not grid and tg: grid = os.path.basename(tg[0])\n"
+            "    rows.append({\n"
+            "        'run_id': d,\n"
+            "        'run_dir': p,\n"
+            "        'job_id': job_id,\n"
+            "        'kind': kind,\n"
+            "        'engine': meta.get('engine', 'compss'),\n"
+            "        'grid_filename': grid,\n"
+            "        'study_type': study or 'RMS',\n"
+            "        'slurm_state': state,\n"
+            "        'tensygrid_path': tg[0] if tg else None,\n"
+            "        'tensygrid_name': os.path.basename(tg[0]) if tg else None,\n"
+            "        'has_batch_json': os.path.isfile(bj) or os.path.isfile(pj),\n"
+            "        'modified': os.path.getmtime(p),\n"
+            "        'num_nodes': meta.get('num_nodes', 1),\n"
+            "        'cores_per_node': meta.get('cores_per_node', 4),\n"
+            "    })\n"
+            "print(json.dumps(rows))\n"
+        )
+        rc, out, err = run_remote_command(client, f"python3 -c {shlex.quote(py_probe)}", timeout=20)
+        if rc != 0 or not out.strip():
+            raise RuntimeError(f"Failed to list remote runs: {err.strip() or out.strip()}")
+        rows = json.loads(out)
+        for r in rows:
+            tg_name = r.get("tensygrid_name")
+            r["already_downloaded"] = bool(
+                tg_name and local_precomputed_dir is not None and (local_precomputed_dir / tg_name).exists()
+            )
+        return rows
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def download_remote_run_result(
+    host: str,
+    port: int,
+    username: str,
+    run_id: str,
+    local_precomputed_dir: Path,
+) -> dict[str, Any]:
+    """Download a simulation .tensygrid or load an N-1 batch JSON from ~/tensygrid_compss/runs/<run_id>."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id):
+        raise ValueError("Invalid run_id")
+    client = open_ssh_client(host=host, port=port, username=username, timeout=15)
+    try:
+        rc, home_out, _ = run_remote_command(client, "printf '%s' \"$HOME\"", timeout=10)
+        if rc != 0 or not home_out.strip():
+            raise RuntimeError("Could not resolve remote $HOME")
+        remote_home = home_out.strip()
+        run_dir = f"{remote_home}/{REMOTE_BASE_DIR_NAME}/runs/{run_id}"
+        remote_app = f"{remote_home}/{REMOTE_BASE_DIR_NAME}/app"
+
+        # Check for simulation .tensygrid first
+        _, tg_out, _ = run_remote_command(
+            client,
+            f"ls -t {shlex.quote(run_dir + '/precomputed_builds')}/*.tensygrid 2>/dev/null | head -n 1 || true",
+            timeout=10,
+        )
+        tg_remote = tg_out.strip()
+        if tg_remote:
+            local_precomputed_dir.mkdir(parents=True, exist_ok=True)
+            fname = Path(tg_remote).name
+            local_dest = local_precomputed_dir / fname
+            sftp = client.open_sftp()
+            try:
+                sftp.get(tg_remote, str(local_dest))
+            finally:
+                sftp.close()
+            return {"kind": "simulation", "filename": fname, "run_id": run_id}
+
+        # Otherwise check for N-1 batch JSON (batch_n1_result.json or progress.json)
+        _, json_out, _ = run_remote_command(
+            client,
+            f"cat {shlex.quote(run_dir + '/batch_n1_result.json')} 2>/dev/null || cat {shlex.quote(run_dir + '/progress.json')} 2>/dev/null || true",
+            timeout=20,
+        )
+        if json_out.strip():
+            data = json.loads(json_out)
+            job_stub = RemoteJob(
+                job_id="",
+                kind="contingency_batch",
+                host=host,
+                port=port,
+                username=username,
+                partition="all",
+                run_dir=run_dir,
+                remote_app=remote_app,
+                label=f"Loaded {run_id}",
+                num_nodes=1,
+                cores_per_node=4,
+                node_memory_mb=12288,
+                grid_filename=data.get("grid_name", ""),
+                study_type=data.get("study", "RMS"),
+            )
+            return {"kind": "contingency_batch", "data": data, "run_id": run_id, "job": job_stub}
+
+        raise FileNotFoundError(f"No downloadable result found in {run_id}")
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def build_resume_job(
+    host: str,
+    port: int,
+    username: str,
+    run_id: str,
+) -> RemoteJob:
+    """Reconstruct a RemoteJob from ~/tensygrid_compss/runs/<run_id>/job_meta.json to resume polling."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id):
+        raise ValueError("Invalid run_id")
+    client = open_ssh_client(host=host, port=port, username=username, timeout=12)
+    try:
+        rc, home_out, _ = run_remote_command(client, "printf '%s' \"$HOME\"", timeout=10)
+        if rc != 0 or not home_out.strip():
+            raise RuntimeError("Could not resolve remote $HOME")
+        remote_home = home_out.strip()
+        run_dir = f"{remote_home}/{REMOTE_BASE_DIR_NAME}/runs/{run_id}"
+        remote_app = f"{remote_home}/{REMOTE_BASE_DIR_NAME}/app"
+        _, meta_txt, _ = run_remote_command(client, f"cat {shlex.quote(run_dir + '/job_meta.json')} 2>/dev/null || echo '{{}}'", timeout=10)
+        meta = json.loads(meta_txt or "{}")
+        job_id = str(meta.get("job_id") or "")
+        if not job_id:
+            raise ValueError(f"No Slurm job_id recorded in {run_id}")
+        res_name = meta.get("result_json_name")
+        return RemoteJob(
+            job_id=job_id,
+            kind=meta.get("kind", "simulation"),
+            host=host,
+            port=port,
+            username=username,
+            partition="all",
+            run_dir=run_dir,
+            remote_app=remote_app,
+            label=meta.get("label", run_id),
+            num_nodes=int(meta.get("num_nodes", 1)),
+            cores_per_node=int(meta.get("cores_per_node", 4)),
+            node_memory_mb=int(meta.get("node_memory_mb", 12288)),
+            result_json_remote=f"{run_dir}/{res_name}" if res_name else None,
+            study_type=meta.get("study_type", "RMS"),
+            grid_filename=meta.get("grid_filename", ""),
+        )
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def delete_remote_run(host: str, port: int, username: str, run_id: str) -> dict[str, Any]:
+    """Delete a run directory under ~/tensygrid_compss/runs/<run_id> (cancelling its Slurm job if still active)."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id):
+        raise ValueError("Invalid run_id")
+    client = open_ssh_client(host=host, port=port, username=username, timeout=12)
+    try:
+        rc, home_out, _ = run_remote_command(client, "printf '%s' \"$HOME\"", timeout=10)
+        if rc != 0 or not home_out.strip():
+            raise RuntimeError("Could not resolve remote $HOME")
+        run_dir = f"{home_out.strip()}/{REMOTE_BASE_DIR_NAME}/runs/{run_id}"
+        # Cancel job if job_meta.json has an active job_id
+        _, meta_txt, _ = run_remote_command(client, f"cat {shlex.quote(run_dir + '/job_meta.json')} 2>/dev/null || echo '{{}}'", timeout=10)
+        try:
+            jid = str(json.loads(meta_txt or "{}").get("job_id") or "")
+            if jid.isdigit():
+                run_remote_command(client, f"scancel {jid} 2>/dev/null || true", timeout=10)
+        except Exception:
+            pass
+        rc, _, err = run_remote_command(client, f"rm -rf {shlex.quote(run_dir)}", timeout=20)
+        if rc != 0:
+            raise RuntimeError(f"Failed to delete remote run: {err.strip()}")
+        return {"status": "deleted", "run_id": run_id}
     finally:
         try:
             client.close()
