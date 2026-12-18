@@ -527,6 +527,7 @@ def poll_compss_job(
                         return retry_res
 
             progress_data = None
+            live_log = ""
             if job.kind == "contingency_batch":
                 _, prog_out, _ = run_remote_command(
                     client,
@@ -538,6 +539,17 @@ def poll_compss_job(
                         progress_data = json.loads(prog_out)
                     except Exception:
                         progress_data = None
+            elif job.kind == "simulation" and slurm_state == "RUNNING":
+                _, log_tail, _ = run_remote_command(
+                    client,
+                    (
+                        f"OUT_FILE=$(ls -t {shlex.quote(job.run_dir)}/*{shlex.quote(job.job_id)}*.out "
+                        f"{shlex.quote(job.run_dir)}/sbatch-*.out {shlex.quote(job.run_dir)}/compss-*.out 2>/dev/null | head -n 1); "
+                        "[ -n \"$OUT_FILE\" ] && tail -n 35 \"$OUT_FILE\" 2>/dev/null || true"
+                    ),
+                    timeout=10,
+                )
+                live_log = log_tail.strip()
 
             return {
                 "status": "running",
@@ -551,6 +563,7 @@ def poll_compss_job(
                 "attempt": job.attempt,
                 "excluded_nodes": get_excluded_nodes(job.host),
                 "progress": progress_data,
+                "live_log": live_log,
                 "grid": job.grid_filename,
                 "info": job.label,
             }

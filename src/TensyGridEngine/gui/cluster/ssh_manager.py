@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -13,6 +14,45 @@ import paramiko
 
 
 DEFAULT_KEY_NAME = "id_ed25519_tensygrid"
+
+# Persistent SSH connection pool keyed by (host, port, username)
+_SSH_POOL_LOCK = threading.Lock()
+_SSH_POOL: dict[tuple[str, int, str], paramiko.SSHClient] = {}
+
+
+class _PooledSSHClient:
+    """Wrapper around a pooled Paramiko SSHClient whose close() returns it to the pool."""
+
+    def __init__(self, key: tuple[str, int, str], client: paramiko.SSHClient):
+        self._key = key
+        self._client = client
+
+    def __getattr__(self, name: str):
+        return getattr(self._client, name)
+
+    def close(self) -> None:
+        # Keep healthy connection alive in pool; evict only if dead
+        transport = self._client.get_transport()
+        if transport is None or not transport.is_active():
+            with _SSH_POOL_LOCK:
+                if _SSH_POOL.get(self._key) is self._client:
+                    _SSH_POOL.pop(self._key, None)
+            try:
+                self._client.close()
+            except Exception:
+                pass
+
+
+def evict_ssh_client(host: str, port: int, username: str) -> None:
+    """Close and remove any cached SSH connection for (host, port, username)."""
+    key = (host, int(port), username)
+    with _SSH_POOL_LOCK:
+        client = _SSH_POOL.pop(key, None)
+    if client is not None:
+        try:
+            client.close()
+        except Exception:
+            pass
 
 
 @dataclass
@@ -148,9 +188,19 @@ def open_ssh_client(
     password: Optional[str] = None,
     timeout: int = 12,
 ) -> paramiko.SSHClient:
-    """Open an authenticated Paramiko SSH client (key-based by default, password optional)."""
+    """Open an authenticated Paramiko SSH client (key-based connections are pooled with keepalive)."""
     if not host or not username:
         raise ValueError("Host and username are required")
+
+    key = (host, int(port), username)
+    if password is None:
+        with _SSH_POOL_LOCK:
+            cached = _SSH_POOL.get(key)
+        if cached is not None:
+            transport = cached.get_transport()
+            if transport is not None and transport.is_active():
+                return _PooledSSHClient(key, cached)  # type: ignore[return-value]
+            evict_ssh_client(host, port, username)
 
     client = paramiko.SSHClient()
     known_hosts_path = _ssh_dir() / "known_hosts"
@@ -182,6 +232,21 @@ def open_ssh_client(
 
     client.connect(**connect_kwargs)
     _save_host_key_to_known_hosts(host, int(port), client)
+
+    if password is None:
+        transport = client.get_transport()
+        if transport is not None:
+            transport.set_keepalive(20)
+        with _SSH_POOL_LOCK:
+            old = _SSH_POOL.get(key)
+            _SSH_POOL[key] = client
+        if old is not None and old is not client:
+            try:
+                old.close()
+            except Exception:
+                pass
+        return _PooledSSHClient(key, client)  # type: ignore[return-value]
+
     return client
 
 

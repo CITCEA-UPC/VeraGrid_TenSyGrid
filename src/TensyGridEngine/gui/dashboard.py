@@ -213,14 +213,16 @@ def _spawn_logged(command: list[str],
                   prefix: str,
                   cwd: Path,
                   env: Optional[dict[str, str]] = None) -> tuple[subprocess.Popen, tuple[Path, Path]]:
-    """Start a child process with its output redirected to temporary files."""
+    """Start a child process with unbuffered output redirected to temporary files."""
     logs = _new_log_paths(prefix)
+    child_env = dict(os.environ if env is None else env)
+    child_env.setdefault("PYTHONUNBUFFERED", "1")
     with open(logs[0], "w", encoding="utf-8") as stdout_file, \
             open(logs[1], "w", encoding="utf-8") as stderr_file:
         process = subprocess.Popen(
             command,
             cwd=str(cwd),
-            env=env,
+            env=child_env,
             stdout=stdout_file,
             stderr=stderr_file,
             text=True,
@@ -662,11 +664,18 @@ async def get_status():
     poll = _running_process.poll()
 
     if poll is None:
+        live_log = ""
+        if _running_logs is not None:
+            out_txt = _read_log(_running_logs[0])
+            err_txt = _read_log(_running_logs[1])
+            combined = (out_txt + ("\n" + err_txt if err_txt.strip() else "")).strip()
+            live_log = "\n".join(combined.splitlines()[-35:]) if combined else ""
         return {
             "status": "running",
             "mode": "local",
             "grid": _current_grid,
             "pid": _running_process.pid,
+            "live_log": live_log,
         }
 
     stdout, stderr = _read_process_logs(_running_logs)

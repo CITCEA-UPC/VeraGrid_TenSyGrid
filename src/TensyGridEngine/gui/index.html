@@ -910,6 +910,82 @@
       border-radius: 6px;
       padding: 8px 10px;
     }
+    .header-env-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--text);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .header-env-pill:hover {
+      border-color: var(--blue);
+      background: rgba(0, 123, 255, 0.08);
+    }
+    .header-env-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #10b981;
+    }
+    .header-env-pill.cluster .header-env-dot {
+      background: var(--blue);
+    }
+    .stacked-progress {
+      display: flex;
+      width: 100%;
+      height: 10px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 12px;
+    }
+    .stacked-seg {
+      height: 100%;
+      transition: width 0.3s ease;
+    }
+    tr.inspected-row {
+      background: rgba(0, 123, 255, 0.1) !important;
+      outline: 1.5px solid rgba(0, 123, 255, 0.45);
+    }
+    #toast-container {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .toast {
+      pointer-events: auto;
+      min-width: 240px;
+      max-width: 380px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: #1e293b;
+      color: #fff;
+      font-size: 13px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+      border-left: 4px solid var(--blue);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    .toast.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .toast.success { border-left-color: #10b981; }
+    .toast.warn { border-left-color: #f59e0b; }
+    .toast.error { border-left-color: #ef4444; }
   </style>
 </head>
 
@@ -920,9 +996,13 @@
       <img src="/resources/tensygrid_logo_cropped.jpg" alt="TenSyGrid" style="height:36px">
       <span style="color:var(--muted);font-weight:400;font-size:18px; padding-top: 10px">/ Stability Monitor</span>
     </div>
-    <div class="meta">
+    <div class="meta" style="display:flex;align-items:center;gap:14px">
+      <button id="header-env-pill" class="header-env-pill" onclick="jumpToExecutionConfig()" title="Click to toggle execution environment settings">
+        <span class="header-env-dot"></span>
+        <span id="header-env-label">Local (venv)</span>
+      </button>
       <span id="grid-name">—</span>
-      <span id="timestamp" style="margin-left:16px">—</span>
+      <span id="timestamp">—</span>
     </div>
   </header>
 
@@ -941,9 +1021,12 @@
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
           <div class="card-title" style="margin-bottom:0">Execution Environment</div>
-          <div class="mode-toggle" role="group" aria-label="Execution mode">
-            <button id="mode-local-btn" class="active" onclick="setExecutionMode('local')">Local (venv)</button>
-            <button id="mode-cluster-btn" onclick="setExecutionMode('cluster')">Cluster COMPSs (Slurm)</button>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="mode-toggle" role="group" aria-label="Execution mode">
+              <button id="mode-local-btn" class="active" onclick="setExecutionMode('local')">Local (venv)</button>
+              <button id="mode-cluster-btn" onclick="setExecutionMode('cluster')">Cluster COMPSs (Slurm)</button>
+            </div>
+            <button id="cluster-collapse-btn" class="btn btn-secondary" style="display:none;padding:6px 10px;font-size:12px" onclick="toggleClusterPanelCollapse()">Hide Settings</button>
           </div>
         </div>
 
@@ -1319,8 +1402,12 @@
               <button class="btn btn-secondary batch-filter-btn" data-filter="transformer" style="padding:4px 10px;font-size:11px" onclick="setBatchFilter('transformer')">Transformers</button>
             </div>
           </div>
-          <div style="width:100%;height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-bottom:12px">
-            <div id="batch-n1-progress-bar" style="width:0%;height:100%;background:var(--blue);transition:width 0.3s ease"></div>
+          <div class="stacked-progress" title="Progress breakdown: Unstable (red), Marginal (yellow), Stable (green), Error (gray), Running (blue)">
+            <div id="batch-seg-unstable" class="stacked-seg" style="width:0%;background:var(--red)"></div>
+            <div id="batch-seg-marginal" class="stacked-seg" style="width:0%;background:#eab308"></div>
+            <div id="batch-seg-stable" class="stacked-seg" style="width:0%;background:var(--green)"></div>
+            <div id="batch-seg-error" class="stacked-seg" style="width:0%;background:#94a3b8"></div>
+            <div id="batch-seg-running" class="stacked-seg" style="width:0%;background:var(--blue);opacity:0.55"></div>
           </div>
           <div id="batch-n1-summary" class="cluster-summary-bar" style="margin-top:0;margin-bottom:12px"></div>
           <div style="overflow-x:auto">
@@ -1645,9 +1732,14 @@
         const status = await res.json();
 
         if (status.status === 'running') {
+          if (status.live_log) {
+            document.getElementById('log-card').style.display = 'block';
+            logOutput.textContent = status.live_log;
+            logOutput.scrollTop = logOutput.scrollHeight;
+          }
           if (status.mode === 'cluster') {
             const retrySuffix = status.retry_reason ? ` · ${status.retry_reason}` : '';
-            statusEl.innerHTML = `<span class="spinner"></span><span>COMPSs Job ${status.job_id || ''} — ${status.slurm_state || 'RUNNING'} (${status.nodes || '?'} nodes${status.elapsed ? ', ' + status.elapsed : ''})${retrySuffix}</span>`;
+            statusEl.innerHTML = `<span class="spinner"></span><span>Slurm Job ${status.job_id || ''} — ${status.slurm_state || 'RUNNING'} (${status.nodes || '?'} node${status.elapsed ? ', ' + status.elapsed : ''})${retrySuffix}</span>`;
           }
           setTimeout(pollStatus, status.mode === 'cluster' ? 2500 : 1000);
         } else if (status.status === 'completed') {
@@ -2737,6 +2829,66 @@
     let clusterRefreshInFlight = false;
     let lastBatchData = null;
     let currentBatchFilter = 'all';
+    let inspectedElementId = null;
+    let clusterPanelCollapsed = false;
+
+    function showToast(message, type = 'info', durationMs = 3200) {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const el = document.createElement('div');
+      el.className = `toast ${type}`;
+      el.textContent = message;
+      container.appendChild(el);
+      requestAnimationFrame(() => el.classList.add('visible'));
+      setTimeout(() => {
+        el.classList.remove('visible');
+        setTimeout(() => el.remove(), 220);
+      }, durationMs);
+    }
+
+    function updateHeaderEnvPill() {
+      const pill = document.getElementById('header-env-pill');
+      const lbl = document.getElementById('header-env-label');
+      if (!pill || !lbl) return;
+      if (currentExecutionMode === 'cluster') {
+        const cfg = getClusterConfig();
+        const hostShort = (cfg.host || 'cluster').split('.')[0];
+        const nNodes = selectedClusterNodes.size || cfg.max_machines;
+        pill.classList.add('cluster');
+        lbl.textContent = `Cluster ${hostShort} · ${nNodes}n`;
+      } else {
+        pill.classList.remove('cluster');
+        lbl.textContent = 'Local (venv)';
+      }
+    }
+
+    function toggleClusterPanelCollapse(forceState) {
+      clusterPanelCollapsed = typeof forceState === 'boolean' ? forceState : !clusterPanelCollapsed;
+      const panel = document.getElementById('cluster-panel');
+      const btn = document.getElementById('cluster-collapse-btn');
+      if (currentExecutionMode === 'cluster') {
+        panel.style.display = clusterPanelCollapsed ? 'none' : 'block';
+        btn.style.display = 'inline-flex';
+        btn.textContent = clusterPanelCollapsed ? 'Show Settings' : 'Hide Settings';
+      } else {
+        panel.style.display = 'none';
+        btn.style.display = 'none';
+      }
+    }
+
+    function jumpToExecutionConfig() {
+      const runTab = document.querySelector('.tab[data-tab="run"]');
+      if (runTab && !runTab.classList.contains('active')) {
+        runTab.click();
+        if (currentExecutionMode === 'cluster' && clusterPanelCollapsed) {
+          toggleClusterPanelCollapse(false);
+        }
+      } else if (currentExecutionMode === 'cluster') {
+        toggleClusterPanelCollapse();
+      } else {
+        setExecutionMode('cluster');
+      }
+    }
 
     function startClusterAutoRefresh() {
       stopClusterAutoRefresh();
@@ -2804,6 +2956,7 @@
     }
 
     function saveClusterConfig() {
+      updateHeaderEnvPill();
       const data = {
         execution_mode: currentExecutionMode,
         ...getClusterConfig(),
@@ -2819,10 +2972,13 @@
       currentExecutionMode = mode === 'cluster' ? 'cluster' : 'local';
       document.getElementById('mode-local-btn').classList.toggle('active', currentExecutionMode === 'local');
       document.getElementById('mode-cluster-btn').classList.toggle('active', currentExecutionMode === 'cluster');
-      document.getElementById('cluster-panel').style.display = currentExecutionMode === 'cluster' ? 'block' : 'none';
-      if (currentExecutionMode !== 'cluster') {
+      if (currentExecutionMode === 'cluster') {
+        toggleClusterPanelCollapse(false);
+      } else {
         stopClusterAutoRefresh();
+        toggleClusterPanelCollapse(true);
       }
+      updateHeaderEnvPill();
       saveClusterConfig();
     }
 
@@ -3253,8 +3409,9 @@
           lastBatchData.priority_ids = Array.from(pset);
           renderBatchN1Results(lastBatchData);
         }
+        showToast(`Prioritized ${elementId} — moved to front of queue`, 'success');
       } catch (e) {
-        alert('Priority error: ' + e.message);
+        showToast('Priority error: ' + e.message, 'error');
       }
     }
 
@@ -3266,13 +3423,16 @@
           throw new Error(err.detail || 'Detailed result not available yet');
         }
         const detail = await res.json();
+        inspectedElementId = elementId;
+        if (lastBatchData) renderBatchN1Results(lastBatchData);
         contingencyBeforeData = currentData;
         contingencyAfterData = detail;
         displayContingencyResults();
+        showToast(`Loaded contingency ${detail.element_name || elementId}`, 'info');
         const panel = document.getElementById('contingency-before-panel');
         if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } catch (e) {
-        alert('Inspect error: ' + e.message);
+        showToast('Inspect error: ' + e.message, 'error');
       }
     }
 
@@ -3346,14 +3506,16 @@
           if (st.progress) {
             renderBatchN1Results(st.progress);
           }
-          const done = st.progress ? st.progress.completed_count : 0;
-          const total = st.progress ? st.progress.total_contingencies : '?';
+          const hasProg = Boolean(st.progress && st.progress.total_contingencies > 0);
+          const progTxt = hasProg
+            ? `${st.progress.completed_count}/${st.progress.total_contingencies} done`
+            : 'loading grid & building N-1 queue';
           if (st.mode === 'cluster') {
             const retrySuffix = st.retry_reason ? ` · ${st.retry_reason}` : '';
-            statusEl.innerHTML = `<span class="spinner"></span><span>N-1 COMPSs Job ${st.job_id || ''} — ${st.slurm_state || 'RUNNING'} (${done}/${total} done, ${st.nodes || '?'} nodes)${retrySuffix}</span>`;
+            statusEl.innerHTML = `<span class="spinner"></span><span>N-1 COMPSs Job ${st.job_id || ''} — ${st.slurm_state || 'RUNNING'} (${progTxt}, ${st.nodes || '?'} nodes)${retrySuffix}</span>`;
             setTimeout(pollBatchContingencyStatus, 2500);
           } else {
-            statusEl.innerHTML = `<span class="spinner"></span><span>Running N-1 scan locally (${done}/${total} done)...</span>`;
+            statusEl.innerHTML = `<span class="spinner"></span><span>Running N-1 scan locally (${progTxt})...</span>`;
             setTimeout(pollBatchContingencyStatus, 1000);
           }
         } else if (st.status === 'completed' && st.data) {
@@ -3386,7 +3548,7 @@
       const meta = document.getElementById('batch-n1-meta');
       const summary = document.getElementById('batch-n1-summary');
       const tbody = document.getElementById('batch-n1-body');
-      const bar = document.getElementById('batch-n1-progress-bar');
+      const bar = document.getElementById('batch-seg-unstable');
 
       card.style.display = 'block';
       const total = data.total_contingencies || 0;
@@ -3395,7 +3557,13 @@
       const queuedItems = data.queued_items || [];
       const prioSet = new Set(data.priority_ids || []);
       const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
-      if (bar) bar.style.width = `${pct}%`;
+      if (bar && total > 0) {
+        document.getElementById('batch-seg-unstable').style.width = `${((data.unstable_count || 0) / total) * 100}%`;
+        document.getElementById('batch-seg-marginal').style.width = `${((data.marginal_count || 0) / total) * 100}%`;
+        document.getElementById('batch-seg-stable').style.width = `${((data.stable_count || 0) / total) * 100}%`;
+        document.getElementById('batch-seg-error').style.width = `${((data.error_count || 0) / total) * 100}%`;
+        document.getElementById('batch-seg-running').style.width = `${(runningItems.length / total) * 100}%`;
+      }
 
       const workers = (data.workers_used || []).join(', ') || (data.compss_active ? 'waiting for workers' : 'local');
       meta.textContent = `${data.study} · ${data.compss_active ? 'PyCOMPSs' : 'Local'} · ${doneCount}/${total} (${pct}%) · Workers: ${workers}`;
@@ -3424,11 +3592,18 @@
         const badgeColor = c.status === 'UNSTABLE' ? 'var(--red)' : (c.status === 'MARGINAL' ? 'var(--yellow)' : (c.status === 'STABLE' ? 'var(--green)' : 'var(--muted)'));
         const marginTxt = c.margin !== null && c.margin !== undefined ? c.margin.toExponential(3) : (c.error ? 'ERR' : '—');
         const dampTxt = c.worst_damping !== null && c.worst_damping !== undefined ? (c.worst_damping * 100).toFixed(2) + '%' : '—';
+        const shortErr = (() => {
+          const raw = (c.error || 'Error').trim();
+          if (/power flow did not converge/i.test(raw)) return 'PF did not converge';
+          if (/division by zero/i.test(raw)) return 'Bus isolated (div by 0)';
+          return raw.length > 28 ? raw.slice(0, 27) + '…' : raw;
+        })();
         const actionBtn = c.status !== 'ERROR'
           ? `<button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="inspectBatchContingency('${c.element_id}')">Inspect</button>`
-          : `<span style="font-size:11px;color:var(--muted)" title="${(c.error || '').replace(/"/g, '&quot;')}">Error</span>`;
+          : `<span style="font-size:11px;color:var(--red)" title="${(c.error || '').replace(/"/g, '&quot;')}">${shortErr}</span>`;
+        const rowCls = inspectedElementId === c.element_id ? ' class="inspected-row"' : '';
         rows.push(`
-          <tr title="${(c.error || '').replace(/"/g, '&quot;')}">
+          <tr${rowCls} title="${(c.error || '').replace(/"/g, '&quot;')}">
             <td><strong style="color:${badgeColor}">${c.status}</strong></td>
             <td>${c.contingency_type}</td>
             <td>${c.element_name} <span style="color:var(--muted);font-size:11px">(${c.element_id})</span></td>
@@ -3615,6 +3790,8 @@
       </div>
     </div>
   </div>
+
+  <div id="toast-container"></div>
 
 </body>
 
