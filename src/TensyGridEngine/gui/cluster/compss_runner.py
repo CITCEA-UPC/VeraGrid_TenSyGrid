@@ -153,9 +153,24 @@ def submit_compss_job(
     )
     job_name = f"tg-{kind[:6]}"
 
-    quoted_args = " ".join(shlex.quote(a) for a in script_args)
+    full_args = list(script_args)
     if result_json_remote:
-        quoted_args = f"{quoted_args} --output-json {shlex.quote(result_json_remote)}"
+        full_args.extend(["--output-json", result_json_remote])
+
+    # Write a tiny wrapper script in run_dir so:
+    # 1) filenames with spaces (e.g. "IEEE 9 Bus EMT PV bus1_bus2.veragrid") are never split by enqueue_compss/sbatch
+    # 2) TENSYGRID_PROJECT_ROOT and __file__ point to remote_app instead of pycompss/runtime/launch.py
+    wrapper_script_path = f"{run_dir}/compss_entry.py"
+    wrapper_source = (
+        "import os, runpy, sys\n"
+        f"os.environ['TENSYGRID_PROJECT_ROOT'] = {remote_app!r}\n"
+        f"os.environ['TENSYGRID_USE_COMPSS'] = '1'\n"
+        f"for p in ({remote_app + '/src'!r}, {remote_app + '/src/TensyGridEngine'!r}):\n"
+        "    if p not in sys.path:\n"
+        "        sys.path.insert(0, p)\n"
+        f"sys.argv = [{remote_script!r}] + {full_args!r}\n"
+        f"runpy.run_path({remote_script!r}, run_name='__main__')\n"
+    )
 
     nodelist_export = (
         f"export SBATCH_NODELIST={shlex.quote(','.join(clean_selected))} && "
@@ -168,6 +183,7 @@ def submit_compss_job(
         f"cd {shlex.quote(run_dir)} && "
         f"{MODULE_INIT_SNIPPET} && "
         f"export PYTHONPATH={shlex.quote(py_path)} && "
+        f"export TENSYGRID_PROJECT_ROOT={shlex.quote(remote_app)} && "
         "export TENSYGRID_USE_COMPSS=1 && "
         "export MPLBACKEND=Agg && "
         "export QT_QPA_PLATFORM=offscreen && "
@@ -186,11 +202,18 @@ def submit_compss_job(
         f"--pythonpath={shlex.quote(py_path)} "
         f"--job_execution_dir={shlex.quote(run_dir)} "
         f"--log_dir={shlex.quote(run_dir)} "
-        f"{shlex.quote(remote_script)} {quoted_args}"
+        f"{shlex.quote(wrapper_script_path)}"
     )
 
     client = open_ssh_client(host=host, port=port, username=username, timeout=15)
     try:
+        run_remote_command(client, f"mkdir -p {shlex.quote(run_dir)}", timeout=15)
+        sftp = client.open_sftp()
+        try:
+            with sftp.file(wrapper_script_path, "w") as f:
+                f.write(wrapper_source)
+        finally:
+            sftp.close()
         rc, out, err = run_remote_command(client, submit_cmd, timeout=60)
         combined = f"{out}\n{err}".strip()
         if rc != 0:
@@ -329,11 +352,12 @@ def poll_compss_job(
                     continue
 
         if job.kind == "simulation" and succeeded and local_precomputed_dir is not None:
-            # Find newest .tensygrid file created after job started
+            # Check job-local run_dir/precomputed_builds first, then shared app precomputed_builds
+            run_precomp = f"{job.run_dir}/precomputed_builds"
             remote_precomp = f"{job.remote_app}/src/TensyGridEngine/precomputed_builds"
             _, newest_out, _ = run_remote_command(
                 client,
-                f"ls -t {shlex.quote(remote_precomp)}/*.tensygrid 2>/dev/null | head -n 1 || true",
+                f"ls -t {shlex.quote(run_precomp)}/*.tensygrid {shlex.quote(remote_precomp)}/*.tensygrid 2>/dev/null | head -n 1 || true",
                 timeout=15,
             )
             remote_res = newest_out.strip()

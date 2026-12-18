@@ -14,7 +14,8 @@ from pathlib import Path
 _real_stdout = sys.stdout
 sys.stdout = sys.stderr
 
-project_base = Path(__file__).resolve().parents[2]
+import os
+project_base = Path(os.environ["TENSYGRID_PROJECT_ROOT"]) if os.environ.get("TENSYGRID_PROJECT_ROOT") else Path(__file__).resolve().parents[2]
 src_path = project_base / "src"
 if str(src_path) not in sys.path:
     sys.path.insert(0, str(src_path))
