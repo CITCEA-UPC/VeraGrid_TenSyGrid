@@ -501,20 +501,282 @@ def _attempt_failover_retry(
     }
 
 
+def _poll_slurm_array_job(job: RemoteJob) -> dict[str, Any]:
+    """Single-SSH-roundtrip poll for a Slurm Job Array N-1 contingency scan."""
+    client = open_ssh_client(host=job.host, port=job.port, username=job.username, timeout=12)
+    try:
+        q_jid = shlex.quote(job.job_id)
+        q_dir = shlex.quote(job.run_dir)
+        # Single SSH command: squeue summary + remote Python aggregation of queue/partial/running/priority
+        agg_py = (
+            "import glob, json, os, time\n"
+            f"rdir = {job.run_dir!r}\n"
+            "qf = os.path.join(rdir, 'queue.json')\n"
+            "if not os.path.exists(qf):\n"
+            "    print('{}')\n"
+            "    raise SystemExit(0)\n"
+            "q = json.load(open(qf, encoding='utf-8'))\n"
+            "items = q.get('items', [])\n"
+            "id_by_eid = {it['element_id']: it.get('id') for it in items}\n"
+            "pf = os.path.join(rdir, 'priority.json')\n"
+            "prio = []\n"
+            "if os.path.exists(pf):\n"
+            "    try: prio = [str(x) for x in json.load(open(pf, encoding='utf-8'))]\n"
+            "    except Exception: prio = []\n"
+            "done = []\n"
+            "done_ids = set()\n"
+            "for p in glob.glob(os.path.join(rdir, 'partial', '*.json')):\n"
+            "    try:\n"
+            "        d = json.load(open(p, encoding='utf-8'))\n"
+            "        eid = d.get('element_id')\n"
+            "        if not eid or eid in done_ids: continue\n"
+            "        done_ids.add(eid)\n"
+            "        st = d.get('status', 'STABLE')\n"
+            "        cid = id_by_eid.get(eid)\n"
+            "        if st == 'ERROR':\n"
+            "            done.append({'id': cid, 'contingency_type': d.get('contingency_type',''), 'element_id': eid, 'element_name': d.get('element_name', eid), 'status': 'ERROR', 'stable': False, 'margin': None, 'worst_damping': None, 'n_eigenvalues': 0, 'elapsed_seconds': d.get('elapsed_seconds'), 'worker': d.get('worker',''), 'has_detail': False, 'error': d.get('error','Error')})\n"
+            "        else:\n"
+            "            cm = d.get('critical_modes') or []\n"
+            "            wd = min((m['damping'] for m in cm if 'damping' in m), default=None)\n"
+            "            done.append({'id': cid, 'contingency_type': d.get('contingency_type',''), 'element_id': eid, 'element_name': d.get('element_name', eid), 'status': st, 'stable': bool(d.get('stable', False)), 'margin': d.get('margin'), 'worst_damping': wd, 'n_eigenvalues': d.get('n_eigenvalues', 0), 'elapsed_seconds': d.get('elapsed_seconds'), 'worker': d.get('worker',''), 'has_detail': True, 'error': None})\n"
+            "    except Exception: pass\n"
+            "running = []\n"
+            "running_ids = set()\n"
+            "for rp in glob.glob(os.path.join(rdir, 'running', '*.json')):\n"
+            "    try:\n"
+            "        rd = json.load(open(rp, encoding='utf-8'))\n"
+            "        eid = rd.get('element_id')\n"
+            "        if eid and eid not in done_ids:\n"
+            "            running_ids.add(eid)\n"
+            "            running.append({'id': rd.get('id', id_by_eid.get(eid)), 'contingency_type': rd.get('contingency_type',''), 'element_id': eid, 'element_name': rd.get('element_name', eid), 'worker': rd.get('worker',''), 'slurm_job_id': rd.get('slurm_job_id','')})\n"
+            "    except Exception: pass\n"
+            "sev = {'UNSTABLE': 0, 'ERROR': 1, 'MARGINAL': 2, 'STABLE': 3}\n"
+            "done.sort(key=lambda r: (sev.get(r['status'], 4), -(r['margin'] if r['margin'] is not None else -1e9)))\n"
+            "prio_set = set(prio)\n"
+            "queued = [it for it in items if it['element_id'] not in done_ids and it['element_id'] not in running_ids]\n"
+            "queued.sort(key=lambda it: (0 if it['element_id'] in prio_set else 1))\n"
+            "workers = sorted({r['worker'] for r in done if r.get('worker')} | {r['worker'] for r in running if r.get('worker')})\n"
+            "out = {'grid_name': q.get('grid_name',''), 'study': q.get('study','RMS'), 'compss_active': True, 'total_contingencies': len(items), 'completed_count': len(done), 'running_count': len(running), 'queued_count': len(queued), 'unstable_count': sum(1 for r in done if r['status']=='UNSTABLE'), 'marginal_count': sum(1 for r in done if r['status']=='MARGINAL'), 'stable_count': sum(1 for r in done if r['status']=='STABLE'), 'error_count': sum(1 for r in done if r['status']=='ERROR'), 'workers_used': workers, 'elapsed_seconds': round(float(q.get('prev_elapsed', 0.0)) + max(0.0, time.time() - float(q.get('t_start', time.time()))), 2), 'contingencies': done, 'running_items': running, 'queued_items': queued, 'priority_ids': [p for p in prio if any(it['element_id']==p for it in queued)]}\n"
+            "print(json.dumps(out))\n"
+        )
+        cmd = (
+            f"echo '===SQ==='; squeue -h -j {q_jid} -o '%A|%T|%N' 2>/dev/null || true; "
+            f"echo '===PROG==='; python3 -c {shlex.quote(agg_py)} 2>/dev/null || echo '{{}}'; "
+            f"echo '===LOG==='; FILES=$(ls -t {q_dir}/logs/task_*.out 2>/dev/null | head -n 4); "
+            "[ -n \"$FILES\" ] && tail -n 6 $FILES 2>/dev/null | tail -n 18 || echo '(waiting for first Slurm array task stdout...)'"
+        )
+        _, out, _ = run_remote_command(client, cmd, timeout=15)
+        sq_lines: list[str] = []
+        prog_str = ""
+        live_log = ""
+        if "===SQ===" in out and "===PROG===" in out:
+            _, rest = out.split("===SQ===", 1)
+            sq_part, rest2 = rest.split("===PROG===", 1)
+            if "===LOG===" in rest2:
+                prog_str, live_log = rest2.split("===LOG===", 1)
+                live_log = live_log.strip()
+            else:
+                prog_str = rest2
+            sq_lines = [ln.strip() for ln in sq_part.splitlines() if ln.strip()]
+
+        progress_data = None
+        if prog_str.strip():
+            try:
+                parsed = json.loads(prog_str.strip())
+                if isinstance(parsed, dict) and "total_contingencies" in parsed:
+                    progress_data = parsed
+            except Exception:
+                progress_data = None
+
+        if sq_lines:
+            parsed_sq = [ln.split("|", 2) for ln in sq_lines if "|" in ln]
+            live_jids = {p[0].strip() for p in parsed_sq if len(p) >= 1 and p[0].strip()}
+            n_run = sum(1 for p in parsed_sq if len(p) >= 2 and p[1].startswith("RUNNING"))
+            warnings: list[str] = []
+
+            # Live liveness check: if a running/<eid>.json points to a Slurm task ID no longer
+            # in squeue, query sacct for the exact death reason (e.g. OUT_OF_MEMORY, NODE_FAIL)
+            # and immediately convert it to ERROR so it never stays stuck in Computing!
+            if progress_data is not None and progress_data.get("running_items"):
+                still_running = []
+                dead_items = []
+                for it in progress_data["running_items"]:
+                    sjid = str(it.get("slurm_job_id") or "").strip()
+                    if sjid and sjid not in live_jids:
+                        dead_items.append(it)
+                    else:
+                        still_running.append(it)
+                if dead_items:
+                    dead_jids_csv = ",".join(sorted({str(it["slurm_job_id"]) for it in dead_items}))
+                    _, sa_dead, _ = run_remote_command(
+                        client,
+                        f"sacct -n -P -X -j {shlex.quote(dead_jids_csv)} -o 'JobID,State,ExitCode' 2>/dev/null || true",
+                        timeout=10,
+                    )
+                    reason_by_jid: dict[str, str] = {}
+                    for ln in sa_dead.splitlines():
+                        parts = [x.strip() for x in ln.split("|")]
+                        if len(parts) >= 2 and parts[0]:
+                            reason_by_jid[parts[0]] = f"{parts[1]}" + (f" ({parts[2]})" if len(parts) >= 3 and parts[2] else "")
+                    existing_eids = {c.get("element_id") for c in (progress_data.get("contingencies") or [])}
+                    for it in dead_items:
+                        eid = it.get("element_id", "")
+                        sjid = str(it.get("slurm_job_id") or "")
+                        why = reason_by_jid.get(sjid, "Not found in Slurm queue (killed/OOM)")
+                        if eid and eid not in existing_eids:
+                            progress_data["contingencies"].append({
+                                "id": it.get("id"),
+                                "contingency_type": it.get("contingency_type", ""),
+                                "element_id": eid,
+                                "element_name": it.get("element_name", eid),
+                                "status": "ERROR",
+                                "stable": False,
+                                "margin": None,
+                                "worst_damping": None,
+                                "n_eigenvalues": 0,
+                                "elapsed_seconds": None,
+                                "worker": it.get("worker", ""),
+                                "has_detail": False,
+                                "error": f"Slurm task {sjid} ended: {why}",
+                            })
+                        warnings.append(f"Task {sjid} ({it.get('element_name', eid)}) ended: {why}")
+                    progress_data["running_items"] = still_running
+                    progress_data["running_count"] = len(still_running)
+                    progress_data["completed_count"] = len(progress_data["contingencies"])
+                    progress_data["error_count"] = sum(
+                        1 for r in progress_data["contingencies"] if r.get("status") == "ERROR"
+                    )
+
+            real_queued = progress_data["queued_count"] if progress_data else sum(1 for p in parsed_sq if len(p) >= 2 and p[1].startswith("PENDING"))
+            nodelist_set = sorted({p[2].strip() for p in parsed_sq if len(p) >= 3 and p[2].strip() and not p[2].strip().startswith("(")})
+            nodelist_str = ",".join(nodelist_set)
+            state_lbl = f"RUNNING ({n_run} active, {real_queued} queued)" if n_run > 0 else f"PENDING ({real_queued} queued)"
+            oom_count = sum(1 for w in warnings if "OUT_OF_MEMORY" in w.upper() or "OOM" in w.upper())
+            retry_suggestion = None
+            if oom_count > 0:
+                cur_ram = max(1, int(job.ram_gb or 3))
+                retry_suggestion = {
+                    "reason": "OUT_OF_MEMORY",
+                    "count": oom_count,
+                    "current_ram_gb": cur_ram,
+                    "suggested_ram_gb": cur_ram + 1,
+                    "message": f"{oom_count} task(s) failed with OUT_OF_MEMORY at {cur_ram} GB — retry remaining with {cur_ram + 1} GB RAM/task.",
+                }
+            return {
+                "status": "running",
+                "mode": "cluster",
+                "slurm_state": state_lbl,
+                "job_id": job.job_id,
+                "elapsed": f"{progress_data['elapsed_seconds']:.0f}s" if progress_data else "",
+                "nodes": str(len(nodelist_set) or job.num_nodes),
+                "nodelist": nodelist_str,
+                "reason": "",
+                "retry_reason": None,
+                "attempt": 1,
+                "excluded_nodes": get_excluded_nodes(job.host),
+                "progress": progress_data,
+                "live_log": live_log,
+                "warnings": warnings,
+                "retry_suggestion": retry_suggestion,
+                "grid": job.grid_filename,
+                "info": job.label,
+            }
+
+        # Array left squeue -> completed! Convert any orphaned running_items (e.g. OOM SIGKILL) to ERROR
+        if progress_data is not None and progress_data.get("running_items"):
+            stale_running = progress_data.get("running_items") or []
+            existing_eids = {c.get("element_id") for c in (progress_data.get("contingencies") or [])}
+            for it in stale_running:
+                eid = it.get("element_id")
+                if eid and eid not in existing_eids:
+                    progress_data["contingencies"].append({
+                        "id": it.get("id"),
+                        "contingency_type": it.get("contingency_type", ""),
+                        "element_id": eid,
+                        "element_name": it.get("element_name", eid),
+                        "status": "ERROR",
+                        "stable": False,
+                        "margin": None,
+                        "worst_damping": None,
+                        "n_eigenvalues": 0,
+                        "elapsed_seconds": None,
+                        "worker": it.get("worker", ""),
+                        "has_detail": False,
+                        "error": "Slurm task terminated (killed / OOM)",
+                    })
+                    existing_eids.add(eid)
+            progress_data["running_items"] = []
+            progress_data["running_count"] = 0
+            progress_data["completed_count"] = len(progress_data["contingencies"])
+            progress_data["error_count"] = sum(1 for c in progress_data["contingencies"] if c.get("status") == "ERROR")
+
+        return {
+            "status": "completed" if progress_data is not None else "failed",
+            "mode": "cluster",
+            "slurm_state": "COMPLETED" if progress_data is not None else "FAILED",
+            "job_id": job.job_id,
+            "data": progress_data,
+            "grid": job.grid_filename,
+            "info": job.label,
+            "stderr": "" if progress_data is not None else "Slurm array finished without queue.json",
+        }
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
 def poll_compss_job(
     job: RemoteJob,
     local_precomputed_dir: Optional[Path] = None,
 ) -> dict[str, Any]:
     """Poll Slurm status for a running RemoteJob, auto-retrying on node/master failures."""
+    if job.kind == "contingency_array":
+        return _poll_slurm_array_job(job)
     client = open_ssh_client(host=job.host, port=job.port, username=job.username, timeout=12)
     try:
-        # 1. Check active Slurm queue
-        _, sq_out, _ = run_remote_command(
-            client,
-            f"squeue -h -j {shlex.quote(job.job_id)} -o '%T|%M|%D|%N|%R' 2>/dev/null || true",
-            timeout=15,
+        # 1. Single batched SSH command: squeue + early-failure probe + progress/live_log
+        q_jid = shlex.quote(job.job_id)
+        q_dir = shlex.quote(job.run_dir)
+        extra_section = ""
+        if job.kind == "contingency_batch":
+            extra_section = (
+                "echo '===PROG==='; "
+                f"if [ -s {shlex.quote(job.run_dir + '/progress.json')} ]; then "
+                f"  cat {shlex.quote(job.run_dir + '/progress.json')} 2>/dev/null || true; "
+                "else "
+                "  echo '===STARTLOG==='; "
+                f"  OUT_FILE=$(ls -t {q_dir}/*{q_jid}*.out {q_dir}/compss-*.out 2>/dev/null | head -n 1); "
+                "  [ -n \"$OUT_FILE\" ] && [ -s \"$OUT_FILE\" ] && tail -n 8 \"$OUT_FILE\" 2>/dev/null || true; "
+                "fi; "
+            )
+        elif job.kind == "simulation":
+            extra_section = (
+                "echo '===LOG==='; "
+                f"OUT_FILE=$(ls -t {q_dir}/*{q_jid}*.out {q_dir}/sbatch-*.out {q_dir}/compss-*.out 2>/dev/null | head -n 1); "
+                f"STAT=$(sstat -n -P -j {q_jid}.batch --format=MaxRSS,AveCPU 2>/dev/null | head -n 1 || true); "
+                f"echo \"[Slurm #{job.job_id} | MaxRSS/AveCPU=${{STAT:-collecting}}]\"; "
+                "[ -n \"$OUT_FILE\" ] && [ -s \"$OUT_FILE\" ] && tail -n 35 \"$OUT_FILE\" 2>/dev/null || echo '(waiting for stdout flush...)'; "
+                "[ -n \"$ERR_FILE\" ] && [ -s \"$ERR_FILE\" ] && { echo '--- stderr ---'; tail -n 15 \"$ERR_FILE\" 2>/dev/null; } || true; "
+            )
+
+        batched_cmd = (
+            f"SQ=$(squeue -h -j {q_jid} -o '%T|%M|%D|%N|%R' 2>/dev/null | head -n 1 || true); "
+            "echo \"===SQ===$SQ\"; "
+            "if [ -n \"$SQ\" ]; then "
+            f"  ERR_FILE=$(ls -t {q_dir}/*{q_jid}*.err {q_dir}/sbatch-*.err {q_dir}/compss-*.err 2>/dev/null | head -n 1); "
+            f"  RT_FILE=$(ls -t {q_dir}/.COMPSs/*/runtime.log 2>/dev/null | head -n 1); "
+            "  echo '===ERR==='; [ -n \"$ERR_FILE\" ] && grep -E 'InitNodeException|START_CMD_ERROR|UnresolvedAddressException' \"$ERR_FILE\" 2>/dev/null | head -n 10 || true; "
+            "  echo '===RT==='; [ -n \"$RT_FILE\" ] && grep -E 'UnresolvedAddressException|RemoteAddress:.*<unresolved>' \"$RT_FILE\" 2>/dev/null | head -n 10 || true; "
+            f"  {extra_section}"
+            "fi"
         )
-        sq_line = sq_out.strip().splitlines()[0] if sq_out.strip() else ""
+        _, batch_out, _ = run_remote_command(client, batched_cmd, timeout=15)
+        sq_line = ""
+        if "===SQ===" in batch_out:
+            sq_line = batch_out.split("===SQ===", 1)[1].splitlines()[0].strip()
+
         if sq_line:
             parts = sq_line.split("|")
             slurm_state = parts[0] if len(parts) > 0 else "RUNNING"
@@ -523,21 +785,16 @@ def poll_compss_job(
             nodelist = parts[3] if len(parts) > 3 else ""
             reason = parts[4] if len(parts) > 4 else ""
 
-            # Early detection while RUNNING: check if COMPSs hit a node/network startup failure
-            # so we cancel & retry in ~10s instead of waiting until Slurm TIME LIMIT.
+            err_snip, rt_snip = "", ""
+            if "===ERR===" in batch_out and "===RT===" in batch_out:
+                rest_err = batch_out.split("===ERR===", 1)[1]
+                err_snip, rest_rt = rest_err.split("===RT===", 1)
+                for marker in ("===PROG===", "===LOG==="):
+                    if marker in rest_rt:
+                        rest_rt = rest_rt.split(marker, 1)[0]
+                rt_snip = rest_rt
+
             if slurm_state == "RUNNING" and job.attempt <= job.max_retries:
-                probe_cmd = (
-                    f"ERR_FILE=$(ls -t {shlex.quote(job.run_dir)}/*{shlex.quote(job.job_id)}*.err "
-                    f"{shlex.quote(job.run_dir)}/compss-*.err 2>/dev/null | head -n 1); "
-                    f"RT_FILE=$(ls -t {shlex.quote(job.run_dir)}/.COMPSs/*/runtime.log 2>/dev/null | head -n 1); "
-                    "echo '===ERR==='; [ -n \"$ERR_FILE\" ] && grep -E 'InitNodeException|START_CMD_ERROR|UnresolvedAddressException' \"$ERR_FILE\" 2>/dev/null | head -n 10 || true; "
-                    "echo '===RT==='; [ -n \"$RT_FILE\" ] && grep -E 'UnresolvedAddressException|RemoteAddress:.*<unresolved>' \"$RT_FILE\" 2>/dev/null | head -n 10 || true"
-                )
-                _, probe_out, _ = run_remote_command(client, probe_cmd, timeout=12)
-                err_snip, rt_snip = "", ""
-                if "===ERR===" in probe_out and "===RT===" in probe_out:
-                    _, rest = probe_out.split("===ERR===", 1)
-                    err_snip, rt_snip = rest.split("===RT===", 1)
                 is_fail, faulty, fail_reason = _detect_node_failure(
                     slurm_state=slurm_state,
                     err_text=err_snip,
@@ -552,33 +809,17 @@ def poll_compss_job(
 
             progress_data = None
             live_log = ""
-            if job.kind == "contingency_batch":
-                _, prog_out, _ = run_remote_command(
-                    client,
-                    f"cat {shlex.quote(job.run_dir + '/progress.json')} 2>/dev/null || true",
-                    timeout=10,
-                )
-                if prog_out.strip():
+            if job.kind == "contingency_batch" and "===PROG===" in batch_out:
+                prog_out = batch_out.split("===PROG===", 1)[1].strip()
+                if "===STARTLOG===" in prog_out:
+                    live_log = prog_out.split("===STARTLOG===", 1)[1].strip()
+                elif prog_out:
                     try:
                         progress_data = json.loads(prog_out)
                     except Exception:
                         progress_data = None
-            elif job.kind == "simulation" and slurm_state == "RUNNING":
-                _, log_tail, _ = run_remote_command(
-                    client,
-                    (
-                        f"OUT_FILE=$(ls -t {shlex.quote(job.run_dir)}/*{shlex.quote(job.job_id)}*.out "
-                        f"{shlex.quote(job.run_dir)}/sbatch-*.out {shlex.quote(job.run_dir)}/compss-*.out 2>/dev/null | head -n 1); "
-                        f"ERR_FILE=$(ls -t {shlex.quote(job.run_dir)}/*{shlex.quote(job.job_id)}*.err "
-                        f"{shlex.quote(job.run_dir)}/sbatch-*.err {shlex.quote(job.run_dir)}/compss-*.err 2>/dev/null | head -n 1); "
-                        f"STAT=$(sstat -n -P -j {shlex.quote(job.job_id)}.batch --format=MaxRSS,AveCPU 2>/dev/null | head -n 1 || true); "
-                        f"echo \"[Slurm #{job.job_id} | node={nodelist or '?'} | elapsed={elapsed or '?'} | MaxRSS/AveCPU=${{STAT:-collecting}}]\"; "
-                        "[ -n \"$OUT_FILE\" ] && [ -s \"$OUT_FILE\" ] && tail -n 35 \"$OUT_FILE\" 2>/dev/null || echo '(waiting for stdout flush...)'; "
-                        "[ -n \"$ERR_FILE\" ] && [ -s \"$ERR_FILE\" ] && { echo '--- stderr ---'; tail -n 15 \"$ERR_FILE\" 2>/dev/null; } || true"
-                    ),
-                    timeout=10,
-                )
-                live_log = log_tail.strip()
+            elif job.kind == "simulation" and slurm_state == "RUNNING" and "===LOG===" in batch_out:
+                live_log = batch_out.split("===LOG===", 1)[1].strip()
 
             return {
                 "status": "running",
@@ -1264,6 +1505,292 @@ def delete_remote_run(host: str, port: int, username: str, run_id: str) -> dict[
         if rc != 0:
             raise RuntimeError(f"Failed to delete remote run: {err.strip()}")
         return {"status": "deleted", "run_id": run_id}
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def submit_slurm_array_batch(
+    *,
+    grid_filename: str,
+    study_type: str,
+    types_csv: str,
+    label: str,
+    project_root: Path,
+    host: str,
+    port: int,
+    username: str,
+    partition: str = "all",
+    max_parallel: int = 12,
+    cores_per_task: int = 1,
+    ram_per_task_gb: int = 2,
+    selected_nodes: Optional[list[str]] = None,
+    notify_email: str = "",
+    reuse_run_dir: Optional[str] = None,
+) -> tuple[RemoteJob, dict[str, Any]]:
+    """Submit an N-1 contingency scan as a native Slurm Job Array (--array=1-N%MAX_PARALLEL).
+
+    Each contingency runs as an independent Slurm task with ``cores_per_task`` CPUs and
+    ``ram_per_task_gb`` GB RAM, scheduled natively across heterogeneous nodes without
+    COMPSs JVM startup overhead or wave barriers.
+    """
+    env_info = ensure_remote_env(
+        host=host,
+        port=port,
+        username=username,
+        project_root=project_root,
+        grid_filename=grid_filename,
+    )
+    remote_base = env_info["remote_base"]
+    remote_venv = env_info["remote_venv"]
+    remote_app = env_info["remote_app"]
+    remote_python = f"{remote_venv}/bin/python3"
+
+    max_par = max(1, min(128, int(max_parallel)))
+    cpus = max(1, min(32, int(cores_per_task)))
+    ram_gb = max(1, min(128, int(ram_per_task_gb)))
+    ram_mb = ram_gb * 1024
+
+    run_id = Path(reuse_run_dir).name if reuse_run_dir else f"n1_{int(time.time())}"
+    run_dir = reuse_run_dir or f"{remote_base}/runs/{run_id}"
+    logs_dir = f"{run_dir}/logs"
+
+    # 1. Enumerate active contingencies LOCALLY with in-memory mtime cache (~0.01s on repeat!)
+    grid_local_path = project_root / "Grids_and_profiles" / "grids" / grid_filename
+    grid_mtime = grid_local_path.stat().st_mtime if grid_local_path.exists() else 0.0
+    cache_key = (grid_filename, grid_mtime, study_type, types_csv)
+    if not hasattr(submit_slurm_array_batch, "_enum_cache"):
+        submit_slurm_array_batch._enum_cache = {}
+    items = submit_slurm_array_batch._enum_cache.get(cache_key)
+    if items is None:
+        import sys as _sys
+        _src_str = str(project_root / "src")
+        _tg_str = str(project_root / "src" / "TensyGridEngine")
+        for _p in (_src_str, _tg_str):
+            if _p not in _sys.path:
+                _sys.path.insert(0, _p)
+        from run_contingency_batch_compss import _enumerate_contingencies
+        selected_types = [t.strip().lower() for t in types_csv.split(",") if t.strip()]
+        raw_items = _enumerate_contingencies(grid_filename, study_type, selected_types)
+        items = [{"id": idx + 1, **it} for idx, it in enumerate(raw_items)]
+        submit_slurm_array_batch._enum_cache[cache_key] = items
+
+    client = open_ssh_client(host=host, port=port, username=username, timeout=15)
+    try:
+        run_remote_command(
+            client,
+            f"mkdir -p {shlex.quote(run_dir)} {shlex.quote(logs_dir)} {shlex.quote(run_dir + '/partial')} {shlex.quote(run_dir + '/running')} {shlex.quote(run_dir + '/claims')}",
+            timeout=15,
+        )
+
+        # Upload queue.json via SFTP (preserving prev_elapsed on resume) and sync resume claims (~0.1s!)
+        sync_py = (
+            "import glob, json, os, time\n"
+            f"rdir = {run_dir!r}\n"
+            "qf = os.path.join(rdir, 'queue.json')\n"
+            "prev_elapsed = 0.0\n"
+            "if os.path.exists(qf):\n"
+            "    try:\n"
+            "        old_q = json.load(open(qf, encoding='utf-8'))\n"
+            "        old_start = float(old_q.get('t_start', 0.0))\n"
+            "        old_prev = float(old_q.get('prev_elapsed', 0.0))\n"
+            "        pfiles = glob.glob(os.path.join(rdir, 'partial', '*.json'))\n"
+            "        last_t = max((os.path.getmtime(p) for p in pfiles), default=old_start)\n"
+            "        prev_elapsed = old_prev + max(0.0, last_t - old_start)\n"
+            "    except Exception: prev_elapsed = 0.0\n"
+            "for rf in glob.glob(os.path.join(rdir, 'running', '*.json')):\n"
+            "    try: os.unlink(rf)\n"
+            "    except Exception: pass\n"
+            "done = set()\n"
+            "for pf in glob.glob(os.path.join(rdir, 'partial', '*.json')):\n"
+            "    try:\n"
+            "        d = json.load(open(pf, encoding='utf-8'))\n"
+            "        if d.get('element_id') and d.get('status') != 'ERROR':\n"
+            "            done.add(d['element_id'])\n"
+            "        else:\n"
+            "            os.unlink(pf)\n"
+            "    except Exception:\n"
+            "        try: os.unlink(pf)\n"
+            "        except Exception: pass\n"
+            "cdir = os.path.join(rdir, 'claims')\n"
+            "for name in os.listdir(cdir):\n"
+            "    if name not in done:\n"
+            "        try: os.rmdir(os.path.join(cdir, name))\n"
+            "        except Exception: pass\n"
+            "for eid in done:\n"
+            "    try: os.mkdir(os.path.join(cdir, eid))\n"
+            "    except FileExistsError: pass\n"
+            "q = json.load(open(os.path.join(rdir, 'queue_new.json'), encoding='utf-8'))\n"
+            "rem = sum(1 for it in q['items'] if it['element_id'] not in done)\n"
+            "q['remaining'] = rem\n"
+            "q['prev_elapsed'] = round(prev_elapsed, 2)\n"
+            "json.dump(q, open(qf, 'w', encoding='utf-8'))\n"
+            "try: os.unlink(os.path.join(rdir, 'queue_new.json'))\n"
+            "except Exception: pass\n"
+            "print(json.dumps({'total': len(q['items']), 'done': len(done), 'remaining': rem, 'prev_elapsed': q['prev_elapsed']}))\n"
+        )
+        queue_payload = {
+            "grid_name": grid_filename,
+            "study": study_type,
+            "total": len(items),
+            "remaining": len(items),
+            "t_start": time.time(),
+            "prev_elapsed": 0.0,
+            "items": items,
+        }
+        sftp = client.open_sftp()
+        try:
+            with sftp.file(f"{run_dir}/queue_new.json", "w") as f:
+                f.write(json.dumps(queue_payload))
+        finally:
+            sftp.close()
+        rc, init_out, init_err = run_remote_command(client, f"python3 -c {shlex.quote(sync_py)}", timeout=20)
+        if rc != 0:
+            raise RuntimeError(f"Failed to sync N-1 queue on cluster:\n{(init_err or init_out)[-1500:]}")
+
+        counts = {"total": len(items), "done": 0, "remaining": len(items)}
+        for line in reversed(init_out.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    counts = json.loads(line)
+                    break
+                except Exception:
+                    pass
+
+        remaining = int(counts.get("remaining", 0))
+        if remaining <= 0:
+            # Already 100% completed! Return a dummy finished job handle pointing at run_dir
+            job = RemoteJob(
+                job_id="0",
+                kind="contingency_array",
+                host=host,
+                port=port,
+                username=username,
+                run_dir=run_dir,
+                remote_app=remote_app,
+                label=label,
+                grid_filename=grid_filename,
+                study_type=study_type,
+                partition=partition,
+                num_nodes=max_par,
+                cores_per_node=cpus,
+                node_memory_mb=ram_mb,
+                ram_gb=ram_gb,
+            )
+            return job, {
+                "job_id": "0",
+                "run_dir": run_dir,
+                "max_parallel": max_par,
+                "cores_per_task": cpus,
+                "ram_per_task_gb": ram_gb,
+                "total": counts.get("total", 0),
+                "remaining": 0,
+            }
+
+        # 2. Write and submit native Slurm Job Array script
+        extra_sbatch = []
+        if selected_nodes:
+            extra_sbatch.append(f"#SBATCH --nodelist={','.join(selected_nodes)}")
+        excluded = get_excluded_nodes(host)
+        if excluded:
+            extra_sbatch.append(f"#SBATCH --exclude={','.join(excluded)}")
+        email_clean = (notify_email or "").strip()
+        if email_clean and "@" in email_clean:
+            extra_sbatch.append("#SBATCH --mail-type=END,FAIL")
+            extra_sbatch.append(f"#SBATCH --mail-user={email_clean}")
+
+        n_workers = max(1, min(max_par, remaining))
+        sbatch_lines = [
+            "#!/bin/bash",
+            "#SBATCH --job-name=TG_N1",
+            f"#SBATCH --partition={partition}",
+            f"#SBATCH --array=1-{n_workers}",
+            "#SBATCH --nodes=1",
+            "#SBATCH --ntasks=1",
+            f"#SBATCH --cpus-per-task={cpus}",
+            f"#SBATCH --mem={ram_mb}M",
+            f"#SBATCH --output={logs_dir}/task_%A_%a.out",
+            f"#SBATCH --error={logs_dir}/task_%A_%a.err",
+            *extra_sbatch,
+            "",
+            "set -e",
+            "export PYTHONUNBUFFERED=1",
+            f"export OMP_NUM_THREADS={cpus}",
+            f"export OPENBLAS_NUM_THREADS={cpus}",
+            f"export MKL_NUM_THREADS={cpus}",
+            f"export TENSYGRID_PROJECT_ROOT={shlex.quote(remote_app)}",
+            f"export PYTHONPATH={shlex.quote(remote_app + '/src:' + remote_app + '/src/TensyGridEngine')}",
+            f"cd {shlex.quote(remote_app + '/src/TensyGridEngine')}",
+            f"{shlex.quote(remote_python)} -u run_contingency_array_worker.py work-loop --run-dir {shlex.quote(run_dir)}",
+            "",
+        ]
+        sbatch_path = f"{run_dir}/run_array.sbatch"
+        sftp = client.open_sftp()
+        try:
+            with sftp.file(sbatch_path, "w") as f:
+                f.write("\n".join(sbatch_lines))
+        finally:
+            sftp.close()
+
+        rc, sub_out, sub_err = run_remote_command(client, f"sbatch {shlex.quote(sbatch_path)}", timeout=20)
+        if rc != 0:
+            raise RuntimeError(f"sbatch array submission failed:\n{(sub_err or sub_out)[-1500:]}")
+
+        m = re.search(r"Submitted batch job\s+(\d+)", sub_out)
+        if not m:
+            raise RuntimeError(f"Could not parse Slurm Job ID from sbatch output:\n{sub_out}")
+        job_id = m.group(1)
+
+        meta_obj = {
+            "job_id": job_id,
+            "kind": "contingency_array",
+            "grid_filename": grid_filename,
+            "study_type": study_type,
+            "label": label,
+            "partition": partition,
+            "num_nodes": max_par,
+            "cores_per_node": cpus,
+            "ram_gb": ram_gb,
+            "submitted_at": time.time(),
+        }
+        sftp = client.open_sftp()
+        try:
+            with sftp.file(f"{run_dir}/job_meta.json", "w") as f:
+                f.write(json.dumps(meta_obj))
+        finally:
+            sftp.close()
+
+        job = RemoteJob(
+            job_id=job_id,
+            kind="contingency_array",
+            host=host,
+            port=port,
+            username=username,
+            run_dir=run_dir,
+            remote_app=remote_app,
+            label=label,
+            grid_filename=grid_filename,
+            study_type=study_type,
+            partition=partition,
+            num_nodes=max_par,
+            cores_per_node=cpus,
+            node_memory_mb=ram_mb,
+            ram_gb=ram_gb,
+            selected_nodes=list(selected_nodes or []),
+            notify_email=email_clean,
+        )
+        return job, {
+            "job_id": job_id,
+            "run_dir": run_dir,
+            "max_parallel": max_par,
+            "cores_per_task": cpus,
+            "ram_per_task_gb": ram_gb,
+            "total": counts.get("total", remaining),
+            "remaining": remaining,
+        }
     finally:
         try:
             client.close()

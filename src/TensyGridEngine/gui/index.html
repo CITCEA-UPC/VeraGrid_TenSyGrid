@@ -1127,14 +1127,19 @@
               <option value="EMT_FAST">EMT Floquet (fast · matrix-free Arnoldi)</option>
               <option value="ALL">All modes (RMS + EMT + EMT_FAST)</option>
             </select>
-            <button id="run-btn" class="btn btn-primary" onclick="runSimulation()">Run Analysis</button>
-            <button id="cancel-btn" class="btn btn-danger" onclick="cancelSimulation()"
-              style="display:none">Stop</button>
+            <button id="run-local-btn" class="btn btn-primary" onclick="runSimulation('local')">Run Analysis (Local)</button>
+            <button id="run-cluster-btn" class="btn btn-secondary" style="border-color:var(--primary);color:var(--primary)" onclick="runSimulation('cluster')">Run Analysis (Cluster)</button>
+            <button id="cancel-local-btn" class="btn btn-danger" onclick="cancelSimulation('local')"
+              style="display:none">Stop Local</button>
+            <button id="cancel-cluster-btn" class="btn btn-danger" onclick="cancelSimulation('cluster')"
+              style="display:none">Stop Cluster</button>
           </div>
-          <div style="margin-top:16px;display:flex;align-items:center;flex-wrap:wrap;gap:10px">
+          <div style="margin-top:14px;display:flex;align-items:center;flex-wrap:wrap;gap:10px">
             <span id="sim-status" class="status-indicator idle">
               <span>Idle</span>
             </span>
+            <span id="sim-status-local" class="status-indicator idle" style="display:none"></span>
+            <span id="sim-status-cluster" class="status-indicator idle" style="display:none"></span>
             <span id="sim-timer"
               style="display:none;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap"></span>
             <span id="sim-queue-info" style="display:none;font-size:12px;color:var(--muted)"></span>
@@ -1405,12 +1410,16 @@
                 Contingency</button>
               <button id="cancel-contingency-btn" class="btn btn-danger" onclick="cancelContingency()"
                 style="display:none">Stop</button>
-              <button id="run-batch-n1-btn" class="btn btn-secondary" onclick="runBatchContingencies(false)"
-                title="Run all N-1 contingencies in parallel (distributed with PyCOMPSs in Cluster mode)">Scan All N-1 (COMPSs)</button>
+              <button id="run-batch-n1-local-btn" class="btn btn-secondary" onclick="runBatchContingencies(false, 'local')"
+                title="Run all N-1 contingencies in parallel locally (~70% of CPU cores)">Scan All N-1 (Local)</button>
+              <button id="run-batch-n1-btn" class="btn btn-secondary" style="border-color:var(--primary);color:var(--primary)" onclick="runBatchContingencies(false, 'cluster')"
+                title="Run all N-1 contingencies in parallel on Slurm cluster">Scan All N-1 (Cluster)</button>
               <button id="continue-batch-n1-btn" class="btn btn-primary" onclick="runBatchContingencies(true)"
                 style="display:none" title="Continue remaining N-1 contingencies without recomputing completed ones">▶ Continue N-1</button>
               <button id="cancel-batch-n1-btn" class="btn btn-danger" onclick="cancelBatchContingencies()"
                 style="display:none">Pause / Stop N-1</button>
+              <button id="clear-batch-n1-btn" class="btn btn-secondary" onclick="clearBatchContingencies()"
+                style="display:none;color:var(--red);border-color:var(--red)" title="Stop and clear all N-1 scan results">Clear N-1</button>
             </div>
             <div id="contingency-status" class="status-indicator idle">
               <span>Ready</span>
@@ -1418,24 +1427,22 @@
             <span id="contingency-timer"
               style="display:none;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted);margin-left:10px;white-space:nowrap"></span>
 
-            <!-- Compact synced Cluster Resources strip for Contingencies -->
+            <!-- Clean Slurm Job Array queue settings for Contingencies -->
             <div id="cont-cluster-strip" style="display:none;margin-top:12px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid var(--border)">
-              <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:12px">
-                <strong style="color:var(--blue)">Cluster (COMPSs):</strong>
-                <label style="display:inline-flex;align-items:center;gap:4px">Nodes
-                  <input id="cont-max-machines" type="number" min="1" max="64" value="5" style="width:54px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px" oninput="syncFromContClusterStrip()">
+              <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px">
+                <strong style="color:var(--blue)">Slurm N-1 Queue:</strong>
+                <label style="display:inline-flex;align-items:center;gap:5px" title="Maximum number of contingencies running in parallel in Slurm (the rest wait in the Slurm queue)">Max parallel tasks
+                  <input id="cont-max-parallel" type="number" min="1" max="128" value="12" style="width:58px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px" oninput="updateContQueueSummary()">
                 </label>
-                <label style="display:inline-flex;align-items:center;gap:4px">Cores/node
-                  <input id="cont-cores" type="number" min="1" max="128" value="4" style="width:54px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px" oninput="syncFromContClusterStrip()">
+                <label style="display:inline-flex;align-items:center;gap:5px" title="CPU cores requested per contingency task (1 is optimal for RMS)">Cores / task
+                  <input id="cont-cores-per-task" type="number" min="1" max="32" value="1" style="width:52px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px" oninput="updateContQueueSummary()">
                 </label>
-                <label style="display:inline-flex;align-items:center;gap:4px">RAM (GB)
-                  <input id="cont-ram" type="number" min="2" max="512" value="12" style="width:58px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px" oninput="syncFromContClusterStrip()">
+                <label style="display:inline-flex;align-items:center;gap:5px" title="RAM requested per contingency task (3 GB recommended for 118-bus RMS, 4–6 GB for EMT)">RAM / task (GB)
+                  <input id="cont-ram-per-task" type="number" min="1" max="64" value="3" style="width:52px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px" oninput="updateContQueueSummary()">
                 </label>
                 <span id="cont-cluster-total" style="font-weight:600;color:#004085"></span>
                 <span id="cont-cluster-active" style="color:var(--green);font-weight:600"></span>
-                <button class="btn btn-secondary" style="margin-left:auto;padding:3px 9px;font-size:11px" onclick="toggleContNodePicker()">Select Nodes</button>
               </div>
-              <div id="cont-node-picker" style="display:none;margin-top:8px;flex-wrap:wrap;gap:6px"></div>
             </div>
           </div>
         </div>
@@ -1503,10 +1510,13 @@
             <div id="batch-seg-running" class="stacked-seg" style="width:0%;background:var(--blue);opacity:0.55"></div>
           </div>
           <div id="batch-n1-summary" class="cluster-summary-bar" style="margin-top:0;margin-bottom:10px;padding:8px 10px"></div>
+          <div id="batch-n1-retry-banner" style="display:none;margin-bottom:10px;padding:8px 12px;border-radius:7px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;font-size:12px;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"></div>
+          <pre id="batch-n1-log" style="display:none;margin:0 0 10px 0;padding:8px 10px;background:#0f172a;color:#cbd5e1;border-radius:6px;font-size:11px;line-height:1.4;overflow:auto;max-height:120px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace"></pre>
           <div id="batch-table-wrap" class="batch-table-wrap">
             <table style="margin:0">
               <thead style="position:sticky;top:0;background:#f8fafc;z-index:2;box-shadow:0 1px 0 var(--border)">
                 <tr>
+                  <th style="width:44px">#</th>
                   <th>Status</th>
                   <th>Type</th>
                   <th>Element</th>
@@ -1656,6 +1666,9 @@
     }
 
     async function loadResult(filename, event) {
+      const clickedEl = event && event.currentTarget ? event.currentTarget : null;
+      if (clickedEl) clickedEl.style.opacity = '0.6';
+      showToast(`Loading ${filename}…`, 'info', 1400);
       try {
         const res = await fetch(`/api/results/${filename}`);
         const data = await res.json();
@@ -1663,8 +1676,8 @@
         displayResults(data);
 
         document.querySelectorAll('.result-item').forEach(el => el.classList.remove('selected'));
-        if (event && event.currentTarget) {
-          event.currentTarget.classList.add('selected');
+        if (clickedEl) {
+          clickedEl.classList.add('selected');
         }
 
         document.querySelector('[data-tab="status"]').click();
@@ -1683,7 +1696,9 @@
         document.getElementById('after-element-label').textContent = '';
       } catch (e) {
         console.error('Error loading result:', e);
-        alert('Error loading result: ' + e.message);
+        showToast('Error loading result: ' + e.message, 'error');
+      } finally {
+        if (clickedEl) clickedEl.style.opacity = '';
       }
     }
 
@@ -1698,7 +1713,24 @@
       }
     }
 
-    async function runSimulation() {
+    let _simPollTimer = null;
+
+    function _scheduleSimPoll(delayMs) {
+      if (_simPollTimer) clearTimeout(_simPollTimer);
+      _simPollTimer = setTimeout(pollStatus, delayMs);
+    }
+
+    function _updateIdleBadgeVisibility() {
+      const idleEl = document.getElementById('sim-status');
+      const locEl = document.getElementById('sim-status-local');
+      const cluEl = document.getElementById('sim-status-cluster');
+      const locShown = locEl && locEl.style.display !== 'none';
+      const cluShown = cluEl && cluEl.style.display !== 'none';
+      if (idleEl) idleEl.style.display = (locShown || cluShown) ? 'none' : 'inline-flex';
+    }
+
+    async function runSimulation(targetMode) {
+      const mode = targetMode || currentExecutionMode || 'local';
       const gridFilename = document.getElementById('grid-select').value;
       const studySelect = document.getElementById('study-select');
       const studyType = studySelect ? studySelect.value : 'RMS';
@@ -1707,27 +1739,32 @@
         return;
       }
       if (studyType === 'ALL') {
-        return runAllModes();
+        return runAllModes(mode);
       }
 
-      const btn = document.getElementById('run-btn');
-      const cancelBtn = document.getElementById('cancel-btn');
-      const statusEl = document.getElementById('sim-status');
+      const btn = document.getElementById(mode === 'cluster' ? 'run-cluster-btn' : 'run-local-btn');
+      const cancelBtn = document.getElementById(mode === 'cluster' ? 'cancel-cluster-btn' : 'cancel-local-btn');
+      const statusEl = document.getElementById(mode === 'cluster' ? 'sim-status-cluster' : 'sim-status-local');
       const wasIdle = !statusEl.classList.contains('running');
       const origBtnText = btn.textContent;
 
       btn.disabled = true;
       btn.textContent = 'Submitting…';
       if (wasIdle) {
+        statusEl.style.display = 'inline-flex';
         statusEl.className = 'status-indicator running';
-        statusEl.innerHTML = `<span class="spinner"></span><span>Submitting ${studyLabel(studyType)} (${currentExecutionMode === 'cluster' ? 'syncing &amp; queuing on cluster' : 'starting locally'})...</span>`;
+        statusEl.innerHTML = `<span class="spinner"></span><span>[${mode === 'cluster' ? 'Cluster' : 'Local'}] Submitting ${studyLabel(studyType)}...</span>`;
+        _updateIdleBadgeVisibility();
       }
-      showToast(`Submitting ${studyLabel(studyType)} for ${gridFilename}…`, 'info', 2200);
+      showToast(`Submitting ${studyLabel(studyType)} (${mode}) for ${gridFilename}…`, 'info', 2200);
 
       try {
-        const execCfg = getExecutionPayload();
-        if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
-          throw new Error('Please enter the cluster username before running.');
+        const execCfg = {
+          execution_mode: mode,
+          cluster: mode === 'cluster' ? getClusterConfig() : null,
+        };
+        if (mode === 'cluster' && !execCfg.cluster.username) {
+          throw new Error('Please enter the cluster username before running on the cluster.');
         }
         const res = await fetch('/api/run', {
           method: 'POST',
@@ -1746,16 +1783,18 @@
         const startInfo = await res.json();
         if (startInfo.status === 'queued') {
           updateQueueBanner(startInfo.queue || []);
-          showToast(`Queued ${studyLabel(studyType)} for ${gridFilename} (#${startInfo.queue_length})`, 'success');
+          showToast(`Queued locally: ${studyLabel(studyType)} for ${gridFilename} (#${startInfo.queue_length})`, 'success');
           return;
         }
 
         cancelBtn.style.display = 'inline-flex';
+        statusEl.style.display = 'inline-flex';
         statusEl.className = 'status-indicator running';
-        statusEl.innerHTML = `<span class="spinner"></span><span>Running ${studyLabel(studyType)} analysis...</span>`;
+        statusEl.innerHTML = `<span class="spinner"></span><span>[${mode === 'cluster' ? 'Cluster' : 'Local'}] Running ${studyLabel(studyType)}...</span>`;
+        _updateIdleBadgeVisibility();
         startSimulationTimer();
         document.getElementById('log-card').style.display = 'block';
-        document.getElementById('log-output').textContent = 'Starting analysis...\n';
+        document.getElementById('log-output').textContent = `Starting ${mode} analysis (${studyLabel(studyType)})...\n`;
 
         if (startInfo.mode === 'cluster') {
           document.getElementById('log-output').textContent =
@@ -1767,8 +1806,10 @@
         pollStatus();
       } catch (e) {
         if (wasIdle) {
+          statusEl.style.display = 'inline-flex';
           statusEl.className = 'status-indicator failed';
-          statusEl.innerHTML = '<span>Failed: ' + e.message + '</span>';
+          statusEl.innerHTML = `<span>[${mode === 'cluster' ? 'Cluster' : 'Local'}] Failed: ${e.message}</span>`;
+          _updateIdleBadgeVisibility();
         }
         showToast(e.message, 'error');
       } finally {
@@ -1777,30 +1818,36 @@
       }
     }
 
-    async function runAllModes() {
+    async function runAllModes(targetMode) {
+      const mode = targetMode || currentExecutionMode || 'local';
       const gridFilename = document.getElementById('grid-select').value;
       if (!gridFilename) {
         showToast('Please select a grid first', 'warn');
         return;
       }
-      const btn = document.getElementById('run-btn');
-      const cancelBtn = document.getElementById('cancel-btn');
-      const statusEl = document.getElementById('sim-status');
+      const btn = document.getElementById(mode === 'cluster' ? 'run-cluster-btn' : 'run-local-btn');
+      const cancelBtn = document.getElementById(mode === 'cluster' ? 'cancel-cluster-btn' : 'cancel-local-btn');
+      const statusEl = document.getElementById(mode === 'cluster' ? 'sim-status-cluster' : 'sim-status-local');
       const wasIdle = !statusEl.classList.contains('running');
       const origBtnText = btn.textContent;
 
       btn.disabled = true;
       btn.textContent = 'Submitting 3…';
       if (wasIdle) {
+        statusEl.style.display = 'inline-flex';
         statusEl.className = 'status-indicator running';
-        statusEl.innerHTML = `<span class="spinner"></span><span>Submitting RMS, EMT &amp; EMT_FAST (${currentExecutionMode === 'cluster' ? 'syncing &amp; queuing on Slurm' : 'starting queue locally'})...</span>`;
+        statusEl.innerHTML = `<span class="spinner"></span><span>[${mode === 'cluster' ? 'Cluster' : 'Local'}] Submitting RMS, EMT &amp; EMT_FAST...</span>`;
+        _updateIdleBadgeVisibility();
       }
-      showToast(`Submitting all 3 modes for ${gridFilename}…`, 'info', 2500);
+      showToast(`Submitting all 3 modes (${mode}) for ${gridFilename}…`, 'info', 2500);
 
       try {
-        const execCfg = getExecutionPayload();
-        if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
-          throw new Error('Please enter the cluster username before running.');
+        const execCfg = {
+          execution_mode: mode,
+          cluster: mode === 'cluster' ? getClusterConfig() : null,
+        };
+        if (mode === 'cluster' && !execCfg.cluster.username) {
+          throw new Error('Please enter the cluster username before running on the cluster.');
         }
         const res = await fetch('/api/run-all-modes', {
           method: 'POST',
@@ -1817,25 +1864,29 @@
         }
         const info = await res.json();
         cancelBtn.style.display = 'inline-flex';
+        statusEl.style.display = 'inline-flex';
         statusEl.className = 'status-indicator running';
+        _updateIdleBadgeVisibility();
         document.getElementById('log-card').style.display = 'block';
         startSimulationTimer();
         if (info.mode === 'cluster') {
           const jobsTxt = (info.submitted || []).map(s => `${s.study}: #${s.job_id} (${s.cores_per_node}c)`).join(' · ');
           document.getElementById('log-output').textContent = `Submitted all 3 modes to Slurm: ${jobsTxt}\n`;
-          statusEl.innerHTML = `<span class="spinner"></span><span>Submitted 3 Slurm jobs (${jobsTxt})</span>`;
+          statusEl.innerHTML = `<span class="spinner"></span><span>[Cluster] Submitted 3 Slurm jobs (${jobsTxt})</span>`;
           showToast('Submitted RMS, EMT & EMT_FAST to Slurm', 'success');
           loadClusterRuns();
         } else {
           updateQueueBanner(info.queue || []);
-          statusEl.innerHTML = `<span class="spinner"></span><span>Running RMS (EMT &amp; EMT_FAST queued)...</span>`;
+          statusEl.innerHTML = `<span class="spinner"></span><span>[Local] Running RMS (EMT &amp; EMT_FAST queued)...</span>`;
           showToast('Started RMS; EMT & EMT_FAST queued locally', 'success');
         }
         pollStatus();
       } catch (e) {
         if (wasIdle) {
+          statusEl.style.display = 'inline-flex';
           statusEl.className = 'status-indicator failed';
-          statusEl.innerHTML = '<span>Failed: ' + e.message + '</span>';
+          statusEl.innerHTML = `<span>[${mode === 'cluster' ? 'Cluster' : 'Local'}] Failed: ${e.message}</span>`;
+          _updateIdleBadgeVisibility();
         }
         showToast(e.message, 'error');
       } finally {
@@ -1850,7 +1901,7 @@
       if (!infoEl || !clearBtn) return;
       if (queue && queue.length > 0) {
         infoEl.style.display = 'inline';
-        infoEl.textContent = `Queued (${queue.length}): ` + queue.map(q => `${q.study_type} (${q.grid_filename})`).join(', ');
+        infoEl.textContent = `Local queue (${queue.length}): ` + queue.map(q => `${q.study_type} (${q.grid_filename})`).join(', ');
         clearBtn.style.display = 'inline-flex';
       } else {
         infoEl.style.display = 'none';
@@ -1868,26 +1919,71 @@
       }
     }
 
-    async function cancelSimulation() {
+    async function cancelSimulation(mode) {
       try {
-        await fetch('/api/cancel', { method: 'POST' });
+        const q = mode ? `?mode=${encodeURIComponent(mode)}` : '';
+        await fetch('/api/cancel' + q, { method: 'POST' });
       } catch (e) {
         console.error('Cancel error:', e);
       }
-      const btn = document.getElementById('run-btn');
-      const cancelBtn = document.getElementById('cancel-btn');
-      const statusEl = document.getElementById('sim-status');
-      btn.disabled = false;
+      if (!mode || mode === 'local') {
+        const el = document.getElementById('sim-status-local');
+        document.getElementById('cancel-local-btn').style.display = 'none';
+        el.style.display = 'inline-flex';
+        el.className = 'status-indicator idle';
+        el.innerHTML = '<span>[Local] Cancelled</span>';
+      }
+      if (!mode || mode === 'cluster') {
+        const el = document.getElementById('sim-status-cluster');
+        document.getElementById('cancel-cluster-btn').style.display = 'none';
+        el.style.display = 'inline-flex';
+        el.className = 'status-indicator idle';
+        el.innerHTML = '<span>[Cluster] Cancelled</span>';
+      }
+      _updateIdleBadgeVisibility();
+      const locRunning = document.getElementById('sim-status-local').classList.contains('running');
+      const cluRunning = document.getElementById('sim-status-cluster').classList.contains('running');
+      if (!locRunning && !cluRunning) stopSimulationTimer();
+    }
+
+    async function _handleCompletedSlot(slot, labelPrefix, statusEl, cancelBtn, logOutput) {
+      await loadResults();
+      if (slot.mode === 'cluster') loadClusterRuns();
+      const finishedStudy = slot.study || (document.getElementById('study-select')?.value || 'RMS');
+      showToast(`${labelPrefix} Completed ${studyLabel(finishedStudy)} for ${slot.grid || ''}`, 'success');
+
+      if (slot.next_started) {
+        statusEl.style.display = 'inline-flex';
+        statusEl.className = 'status-indicator running';
+        statusEl.innerHTML = `<span class="spinner"></span><span>${labelPrefix} Starting next queued: ${studyLabel(slot.next_started.study)}...</span>`;
+        return true;
+      }
+
+      statusEl.style.display = 'inline-flex';
+      statusEl.className = 'status-indicator completed';
+      statusEl.innerHTML = `<span>${labelPrefix} Completed — ${studyLabel(finishedStudy)}</span>`;
       cancelBtn.style.display = 'none';
-      statusEl.className = 'status-indicator idle';
-      statusEl.innerHTML = '<span>Cancelled</span>';
-      stopSimulationTimer();
+
+      if (slot.stdout) {
+        logOutput.textContent += '\n' + slot.stdout;
+      }
+
+      const gridName = slot.grid;
+      const wantedStudy = studyKind(finishedStudy);
+      const results = await (await fetch('/api/results')).json();
+      const latestResult = results.find(r => r.grid_name === gridName && studyKind(r.study) === wantedStudy)
+        || results.find(r => r.grid_name === gridName);
+      if (latestResult) {
+        await loadResult(latestResult.filename, null);
+      }
+      return false;
     }
 
     async function pollStatus() {
-      const btn = document.getElementById('run-btn');
-      const cancelBtn = document.getElementById('cancel-btn');
-      const statusEl = document.getElementById('sim-status');
+      const locEl = document.getElementById('sim-status-local');
+      const cluEl = document.getElementById('sim-status-cluster');
+      const locCancel = document.getElementById('cancel-local-btn');
+      const cluCancel = document.getElementById('cancel-cluster-btn');
       const logOutput = document.getElementById('log-output');
 
       try {
@@ -1895,69 +1991,71 @@
         const status = await res.json();
         updateQueueBanner(status.queue || []);
 
-        if (status.status === 'running') {
-          if (status.live_log) {
-            document.getElementById('log-card').style.display = 'block';
-            logOutput.textContent = status.live_log;
-            logOutput.scrollTop = logOutput.scrollHeight;
-          }
-          if (status.mode === 'cluster') {
-            const retrySuffix = status.retry_reason ? ` · ${status.retry_reason}` : '';
-            statusEl.innerHTML = `<span class="spinner"></span><span>Slurm Job ${status.job_id || ''} (${status.study || ''}) — ${status.slurm_state || 'RUNNING'} (${status.nodes || '?'} node${status.elapsed ? ', ' + status.elapsed : ''})${retrySuffix}</span>`;
+        const loc = status.local || (status.mode === 'local' ? status : { status: 'idle' });
+        const clu = status.cluster || (status.mode === 'cluster' ? status : { status: 'idle' });
+
+        let anyRunning = false;
+        let fastPoll = false;
+        const logChunks = [];
+
+        if (loc.status === 'running') {
+          anyRunning = true;
+          fastPoll = true;
+          locCancel.style.display = 'inline-flex';
+          locEl.style.display = 'inline-flex';
+          locEl.className = 'status-indicator running';
+          locEl.innerHTML = `<span class="spinner"></span><span>[Local] Running ${studyLabel(loc.study || 'RMS')} — ${loc.grid || ''}...</span>`;
+          if (loc.live_log) logChunks.push(`=== LOCAL (${loc.study || 'RMS'}) ===\n${loc.live_log}`);
+        } else if (loc.status === 'completed') {
+          const stillRunning = await _handleCompletedSlot(loc, '[Local]', locEl, locCancel, logOutput);
+          if (stillRunning) { anyRunning = true; fastPoll = true; }
+        } else if (loc.status === 'failed') {
+          if (loc.next_started) {
+            showToast(`[Local] Study ${loc.study || ''} failed; starting next queued...`, 'error');
+            anyRunning = true;
+            fastPoll = true;
           } else {
-            statusEl.innerHTML = `<span class="spinner"></span><span>Running ${studyLabel(status.study || 'RMS')} — ${status.grid || ''}...</span>`;
+            locEl.style.display = 'inline-flex';
+            locEl.className = 'status-indicator failed';
+            locEl.innerHTML = `<span>[Local] Failed: ${loc.stderr || 'Unknown error'}</span>`;
+            locCancel.style.display = 'none';
+            if (loc.stderr) logOutput.textContent += '\nLOCAL ERROR:\n' + loc.stderr;
           }
-          setTimeout(pollStatus, status.mode === 'cluster' ? 2500 : 1000);
-        } else if (status.status === 'completed') {
-          await loadResults();
-          if (status.mode === 'cluster') loadClusterRuns();
-          const finishedStudy = status.study || (document.getElementById('study-select')?.value || 'RMS');
-          showToast(`Completed ${studyLabel(finishedStudy)} for ${status.grid || ''}`, 'success');
+        }
 
-          if (status.next_started) {
-            statusEl.className = 'status-indicator running';
-            statusEl.innerHTML = `<span class="spinner"></span><span>Starting next queued: ${studyLabel(status.next_started.study)}...</span>`;
-            setTimeout(pollStatus, 1000);
-            return;
-          }
+        if (clu.status === 'running') {
+          anyRunning = true;
+          cluCancel.style.display = 'inline-flex';
+          cluEl.style.display = 'inline-flex';
+          cluEl.className = 'status-indicator running';
+          const retrySuffix = clu.retry_reason ? ` · ${clu.retry_reason}` : '';
+          cluEl.innerHTML = `<span class="spinner"></span><span>[Cluster] Slurm #${clu.job_id || ''} (${clu.study || ''}) — ${clu.slurm_state || 'RUNNING'} (${clu.nodes || '?'}n${clu.elapsed ? ', ' + clu.elapsed : ''})${retrySuffix}</span>`;
+          if (clu.live_log) logChunks.push(`=== CLUSTER (#${clu.job_id || ''} ${clu.study || ''}) ===\n${clu.live_log}`);
+        } else if (clu.status === 'completed') {
+          await _handleCompletedSlot(clu, '[Cluster]', cluEl, cluCancel, logOutput);
+        } else if (clu.status === 'failed') {
+          cluEl.style.display = 'inline-flex';
+          cluEl.className = 'status-indicator failed';
+          cluEl.innerHTML = `<span>[Cluster] Failed: ${clu.stderr || 'Unknown error'}</span>`;
+          cluCancel.style.display = 'none';
+          if (clu.stderr) logOutput.textContent += '\nCLUSTER ERROR:\n' + clu.stderr;
+        }
 
+        if (logChunks.length > 0) {
+          document.getElementById('log-card').style.display = 'block';
+          logOutput.textContent = logChunks.join('\n\n');
+          logOutput.scrollTop = logOutput.scrollHeight;
+        }
+
+        _updateIdleBadgeVisibility();
+        if (anyRunning) {
+          _scheduleSimPoll(fastPoll ? 1000 : 2500);
+        } else {
           stopSimulationTimer();
-          statusEl.className = 'status-indicator completed';
-          statusEl.innerHTML = `<span>Completed — ${studyLabel(finishedStudy)}</span>`;
-          btn.disabled = false;
-          cancelBtn.style.display = 'none';
-
-          if (status.stdout) {
-            logOutput.textContent += '\n' + status.stdout;
-          }
-
-          const gridName = status.grid;
-          const wantedStudy = studyKind(finishedStudy);
-          const results = await (await fetch('/api/results')).json();
-          const latestResult = results.find(r => r.grid_name === gridName && studyKind(r.study) === wantedStudy)
-            || results.find(r => r.grid_name === gridName);
-          if (latestResult) {
-            await loadResult(latestResult.filename, null);
-          }
-        } else if (status.status === 'failed') {
-          if (status.next_started) {
-            showToast(`Study ${status.study || ''} failed; starting next queued...`, 'error');
-            setTimeout(pollStatus, 1000);
-            return;
-          }
-          stopSimulationTimer();
-          statusEl.className = 'status-indicator failed';
-          statusEl.innerHTML = '<span>Failed: ' + (status.stderr || 'Unknown error') + '</span>';
-          btn.disabled = false;
-          cancelBtn.style.display = 'none';
-
-          if (status.stderr) {
-            logOutput.textContent += '\nERROR:\n' + status.stderr;
-          }
         }
       } catch (e) {
         console.error('Error polling status:', e);
-        setTimeout(pollStatus, 2000);
+        _scheduleSimPoll(2000);
       }
     }
 
@@ -3030,6 +3128,24 @@
       }, durationMs);
     }
 
+    function getContQueueConfig() {
+      const maxPar = Math.max(1, Math.min(128, parseInt(document.getElementById('cont-max-parallel')?.value, 10) || 12));
+      const coresPerTask = Math.max(1, Math.min(32, parseInt(document.getElementById('cont-cores-per-task')?.value, 10) || 1));
+      const ramPerTaskGb = Math.max(1, Math.min(64, parseInt(document.getElementById('cont-ram-per-task')?.value, 10) || 3));
+      return { max_parallel: maxPar, cores_per_task: coresPerTask, ram_per_task_gb: ramPerTaskGb };
+    }
+
+    function updateContQueueSummary() {
+      const q = getContQueueConfig();
+      try {
+        localStorage.setItem('tensygrid_cont_queue_v1', JSON.stringify(q));
+      } catch (e) {}
+      const totalEl = document.getElementById('cont-cluster-total');
+      if (totalEl) {
+        totalEl.textContent = `→ Max ${q.max_parallel} parallel · ${q.max_parallel * q.cores_per_task} cores · ${q.max_parallel * q.ram_per_task_gb} GB RAM`;
+      }
+    }
+
     function updateContClusterStrip(activeNodelist = '') {
       const strip = document.getElementById('cont-cluster-strip');
       if (!strip) return;
@@ -3038,30 +3154,122 @@
         return;
       }
       strip.style.display = 'block';
-      const cfg = getClusterConfig();
-      const mEl = document.getElementById('cont-max-machines');
-      const cEl = document.getElementById('cont-cores');
-      const rEl = document.getElementById('cont-ram');
-      if (mEl && document.activeElement !== mEl) mEl.value = selectedClusterNodes.size || cfg.max_machines;
-      if (cEl && document.activeElement !== cEl) cEl.value = cfg.cores_per_node;
-      if (rEl && document.activeElement !== rEl) rEl.value = cfg.ram_gb;
-
-      const nCount = selectedClusterNodes.size || cfg.max_machines;
-      const totalEl = document.getElementById('cont-cluster-total');
-      if (totalEl) {
-        const pinned = selectedClusterNodes.size > 0
-          ? ` [${Array.from(selectedClusterNodes).join(', ')}]`
-          : ' (Slurm auto)';
-        totalEl.textContent = `${nCount}n × ${cfg.cores_per_node}c = ${nCount * cfg.cores_per_node} cores · ${nCount * cfg.ram_gb} GB${pinned}`;
-      }
+      try {
+        const saved = JSON.parse(localStorage.getItem('tensygrid_cont_queue_v1') || 'null');
+        if (saved) {
+          const pEl = document.getElementById('cont-max-parallel');
+          const cEl = document.getElementById('cont-cores-per-task');
+          const rEl = document.getElementById('cont-ram-per-task');
+          if (pEl && document.activeElement !== pEl) pEl.value = saved.max_parallel || 12;
+          if (cEl && document.activeElement !== cEl) cEl.value = saved.cores_per_task || 1;
+          if (rEl && document.activeElement !== rEl) rEl.value = saved.ram_per_task_gb || 2;
+        }
+      } catch (e) {}
+      updateContQueueSummary();
       const actEl = document.getElementById('cont-cluster-active');
       if (actEl && activeNodelist) {
         actEl.textContent = `Running on: ${activeNodelist}`;
       }
+    }
 
-      const picker = document.getElementById('cont-node-picker');
-      if (picker && picker.style.display !== 'none' && lastClusterNodesData) {
-        renderContNodePicker();
+    function toggleContAdvanced() {
+      const row = document.getElementById('cont-advanced-row');
+      if (!row) return;
+      row.style.display = row.style.display === 'none' ? 'flex' : 'none';
+    }
+
+    async function applyContBudgetPlan(notify = false) {
+      if (notify && !lastClusterNodesData && getClusterConfig().username) {
+        try {
+          await connectAndInspectCluster();
+        } catch (e) {
+          // proceed with fallback estimate
+        }
+      }
+      const targetCores = Math.max(1, Math.min(64, parseInt(document.getElementById('cont-budget-cores')?.value, 10) || 24));
+      const gbPerTask = Math.max(1, Math.min(32, parseFloat(document.getElementById('cont-budget-gb')?.value) || 2));
+
+      const safeRam = (gb) => {
+        const g = Math.max(2, Math.ceil(gb));
+        // Avoid COMPSs 4.0.0 4 GB bug (node_memory/1024 - 4 = 0)
+        return g === 4 ? 6 : g;
+      };
+
+      const excludedSet = new Set((lastClusterNodesData && lastClusterNodesData.excluded_nodes) || []);
+      const avail = ((lastClusterNodesData && lastClusterNodesData.nodes) || [])
+        .filter(n => n.available && !excludedSet.has(n.name))
+        .map(n => ({
+          name: n.name,
+          freeCpus: Math.max(0, (n.cpus_total || 0) - (n.cpus_alloc || 0)),
+          freeRamGb: Math.max(0, ((n.memory_mb || 0) - (n.memory_alloc_mb || 0)) / 1024),
+        }));
+
+      let chosenNodes = 1;
+      let chosenCores = Math.min(targetCores, 6);
+      let chosenRamGb = safeRam(chosenCores * gbPerTask);
+      let pinnedNode = null;
+
+      if (avail.length > 0) {
+        // 1. Prefer smallest single available node that fits the entire budget cleanly
+        //    (zero cross-node traffic and leaves bigger nodes + fleet free for others).
+        const singleFit = avail
+          .filter(n => n.freeCpus >= targetCores && n.freeRamGb >= targetCores * gbPerTask)
+          .sort((a, b) => a.freeCpus - b.freeCpus);
+
+        if (singleFit.length > 0) {
+          pinnedNode = singleFit[0].name;
+          chosenNodes = 1;
+          chosenCores = targetCores;
+          chosenRamGb = safeRam(Math.min(singleFit[0].freeRamGb - 1, targetCores * gbPerTask));
+        } else {
+          // 2. Polite multi-node split across homogeneous nodes (leave >=2 nodes free when fleet >=4)
+          let best = null;
+          for (const c of [6, 8, 4, 2]) {
+            const needRam = safeRam(c * gbPerTask);
+            const eligible = avail.filter(n => n.freeCpus >= c && n.freeRamGb >= needRam);
+            if (eligible.length === 0) continue;
+            const politeMax = eligible.length >= 4 ? eligible.length - 2 : eligible.length;
+            const nNodes = Math.max(1, Math.min(Math.ceil(targetCores / c), politeMax));
+            const totalC = nNodes * c;
+            const score = Math.min(totalC, targetCores) * 100 - nNodes;
+            if (!best || score > best.score) {
+              best = { nNodes, c, needRam, score };
+            }
+          }
+          if (best) {
+            chosenNodes = best.nNodes;
+            chosenCores = best.c;
+            chosenRamGb = best.needRam;
+          } else {
+            chosenNodes = Math.max(1, Math.ceil(targetCores / 4));
+            chosenCores = 4;
+            chosenRamGb = safeRam(4 * gbPerTask);
+          }
+        }
+      } else {
+        // Offline fallback before first cluster inspect (matches dops-b 6c/30G fleet)
+        chosenCores = Math.min(6, targetCores);
+        chosenNodes = Math.max(1, Math.ceil(targetCores / chosenCores));
+        chosenRamGb = safeRam(chosenCores * gbPerTask);
+      }
+
+      selectedClusterNodes.clear();
+      if (pinnedNode) selectedClusterNodes.add(pinnedNode);
+
+      document.getElementById('cluster-max-machines').value = chosenNodes;
+      document.getElementById('cluster-cores').value = chosenCores;
+      document.getElementById('cluster-ram').value = chosenRamGb;
+      if (document.getElementById('cont-max-machines')) document.getElementById('cont-max-machines').value = chosenNodes;
+      if (document.getElementById('cont-cores')) document.getElementById('cont-cores').value = chosenCores;
+      if (document.getElementById('cont-ram')) document.getElementById('cont-ram').value = chosenRamGb;
+
+      saveClusterConfig();
+      if (lastClusterNodesData) renderClusterNodes(lastClusterNodesData);
+      updateContClusterStrip();
+
+      if (notify) {
+        const where = pinnedNode ? `on ${pinnedNode}` : 'via Slurm auto';
+        showToast(`Plan: ${chosenNodes}n × ${chosenCores}c = ${chosenNodes * chosenCores} concurrent · ${chosenNodes * chosenRamGb} GB (${where})`, 'info');
       }
     }
 
@@ -3525,6 +3733,13 @@
         return;
       }
       card.style.display = 'block';
+      const refreshBtn = card.querySelector('button');
+      if (refreshBtn) { refreshBtn.disabled = true; refreshBtn.textContent = 'Loading…'; }
+      if (!list.children.length || list.querySelector('.empty-state')) {
+        list.innerHTML = '<div class="empty-state" style="padding:18px"><span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:8px"></span><span class="empty-state-text" style="display:inline">Loading cluster runs from Slurm…</span></div>';
+      } else {
+        list.style.opacity = '0.65';
+      }
       try {
         const res = await fetch('/api/cluster/runs', {
           method: 'POST',
@@ -3533,6 +3748,8 @@
         });
         if (!res.ok) throw new Error('Failed to fetch remote runs');
         const runs = await res.json();
+        list.style.opacity = '';
+        if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = 'Refresh'; }
         if (!runs || runs.length === 0) {
           list.innerHTML = '<div class="empty-state"><div class="empty-state-text">No cluster runs found in ~/tensygrid_compss/runs</div></div>';
           return;
@@ -3546,7 +3763,7 @@
             : (isPending ? '#d97706' : (r.slurm_state === 'COMPLETED' ? 'var(--green)' : (r.slurm_state === 'FAILED' ? 'var(--red)' : 'var(--muted)')));
           const stateLabel = isRunning ? '● RUNNING' : (isPending ? '◷ PENDING' : r.slurm_state);
           const when = r.modified ? new Date(r.modified * 1000).toLocaleString() : '';
-          const kindLabel = r.kind === 'contingency_batch' ? 'N-1 Scan' : (r.kind === 'contingency' ? 'Contingency' : 'Analysis');
+          const kindLabel = (r.kind === 'contingency_batch' || r.kind === 'contingency_array') ? 'N-1 Scan' : (r.kind === 'contingency' ? 'Contingency' : 'Analysis');
           const dlBadge = r.already_downloaded ? '<span style="font-size:11px;color:var(--green);margin-left:6px">✓ Downloaded</span>' : (r.tensygrid_name || r.has_batch_json ? '<span style="font-size:11px;color:#d97706;margin-left:6px">Pending download</span>' : '');
           let actionBtns = '';
           let rowClick = '';
@@ -3578,6 +3795,9 @@
         }).join('');
       } catch (e) {
         list.innerHTML = `<div class="empty-state"><div class="empty-state-text">Error loading cluster runs: ${e.message}</div></div>`;
+      } finally {
+        list.style.opacity = '';
+        if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = 'Refresh'; }
       }
     }
 
@@ -3621,19 +3841,20 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'Failed to resume run');
         showToast(`Resumed tracking Slurm Job #${data.job_id}`, 'success');
-        if (data.kind === 'contingency_batch') {
+        if (data.kind === 'contingency_batch' || data.kind === 'contingency_array') {
           const contTab = document.querySelector('.tab[data-tab="contingencies"]');
           if (contTab) contTab.click();
           document.getElementById('no-results-contingencies').style.display = 'none';
           document.getElementById('contingencies-content').style.display = 'block';
-          document.getElementById('run-batch-n1-btn').disabled = true;
-          document.getElementById('cancel-batch-n1-btn').style.display = 'inline-flex';
+          setBatchN1UiState('running');
           pollBatchContingencyStatus();
         } else {
-          const statusEl = document.getElementById('sim-status');
-          document.getElementById('cancel-btn').style.display = 'inline-flex';
+          const statusEl = document.getElementById('sim-status-cluster');
+          document.getElementById('cancel-cluster-btn').style.display = 'inline-flex';
+          statusEl.style.display = 'inline-flex';
           statusEl.className = 'status-indicator running';
-          statusEl.innerHTML = `<span class="spinner"></span><span>Resumed Slurm Job #${data.job_id} (${data.study} — ${data.grid})...</span>`;
+          statusEl.innerHTML = `<span class="spinner"></span><span>[Cluster] Resumed Slurm #${data.job_id} (${data.study} — ${data.grid})...</span>`;
+          _updateIdleBadgeVisibility();
           document.getElementById('log-card').style.display = 'block';
           document.getElementById('log-output').textContent = `Resumed tracking Slurm Job #${data.job_id} (${data.study} — ${data.grid}). Fetching live logs...\n`;
           startSimulationTimer();
@@ -3898,6 +4119,9 @@
     }
 
     async function inspectBatchContingency(elementId) {
+      const lbl = document.getElementById('after-element-label');
+      if (lbl) lbl.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span>Loading ${elementId}…`;
+      showToast(`Loading contingency ${elementId}…`, 'info', 1800);
       try {
         const res = await fetch(`/api/contingency-batch/detail/${encodeURIComponent(elementId)}`);
         if (!res.ok) {
@@ -3918,28 +4142,81 @@
       }
     }
 
-    async function runBatchContingencies(resumePrevious = false) {
+    function setBatchN1UiState(state) {
+      const runBtn = document.getElementById('run-batch-n1-btn');
+      const runLocalBtn = document.getElementById('run-batch-n1-local-btn');
+      const contBtn = document.getElementById('continue-batch-n1-btn');
+      const cancelBtn = document.getElementById('cancel-batch-n1-btn');
+      const clearBtn = document.getElementById('clear-batch-n1-btn');
+      if (state === 'running') {
+        if (runBtn) runBtn.disabled = true;
+        if (runLocalBtn) runLocalBtn.disabled = true;
+        if (contBtn) contBtn.style.display = 'none';
+        if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+        if (clearBtn) clearBtn.style.display = 'inline-flex';
+      } else if (state === 'paused') {
+        if (runBtn) runBtn.disabled = false;
+        if (runLocalBtn) runLocalBtn.disabled = false;
+        if (contBtn) contBtn.style.display = 'inline-flex';
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        if (clearBtn) clearBtn.style.display = 'inline-flex';
+      } else if (state === 'completed' || state === 'failed') {
+        if (runBtn) runBtn.disabled = false;
+        if (runLocalBtn) runLocalBtn.disabled = false;
+        if (contBtn) contBtn.style.display = 'none';
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        if (clearBtn) clearBtn.style.display = 'inline-flex';
+      } else {
+        if (runBtn) runBtn.disabled = false;
+        if (runLocalBtn) runLocalBtn.disabled = false;
+        if (contBtn) contBtn.style.display = 'none';
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        if (clearBtn) clearBtn.style.display = 'none';
+      }
+    }
+
+    let _lastBatchMode = 'cluster';
+
+    async function runBatchContingencies(resumePrevious = false, targetMode = null) {
       if (!currentData) {
         showToast('No baseline data available', 'warn');
         return;
       }
-      const btn = document.getElementById('run-batch-n1-btn');
-      const contBtn = document.getElementById('continue-batch-n1-btn');
-      const cancelBtn = document.getElementById('cancel-batch-n1-btn');
+      const mode = targetMode || (resumePrevious ? _lastBatchMode : (currentExecutionMode || 'local'));
+      _lastBatchMode = mode;
       const statusEl = document.getElementById('contingency-status');
-
-      btn.disabled = true;
-      if (contBtn) contBtn.style.display = 'none';
-      cancelBtn.style.display = 'inline-flex';
+      setBatchN1UiState('running');
       statusEl.className = 'status-indicator running';
-      statusEl.innerHTML = `<span class="spinner"></span><span>${resumePrevious ? 'Continuing remaining N-1 contingencies' : 'Starting parallel N-1 scan'}...</span>`;
+      statusEl.innerHTML = `<span class="spinner"></span><span>${resumePrevious ? 'Continuing remaining N-1 contingencies' : (mode === 'cluster' ? 'Syncing &amp; submitting Slurm N-1 scan' : 'Starting parallel local N-1 scan (70% CPU)')}...</span>`;
       startContingencyTimer();
 
-      try {
-        const execCfg = getExecutionPayload();
-        if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
-          throw new Error('Please enter the cluster username before running.');
+      const batchCard = document.getElementById('batch-n1-card');
+      const batchMeta = document.getElementById('batch-n1-meta');
+      const batchBody = document.getElementById('batch-n1-body');
+      const batchSummary = document.getElementById('batch-n1-summary');
+      if (batchCard && !resumePrevious) {
+        batchCard.style.display = 'block';
+        if (batchMeta) batchMeta.textContent = 'INITIALIZING…';
+        if (batchSummary) batchSummary.innerHTML = `<div class="cluster-stat"><span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span><strong>Stage:</strong> Submitting to ${mode === 'cluster' ? 'Slurm Job Array' : 'local parallel workers (70% cores)'}…</div>`;
+        const logPre = document.getElementById('batch-n1-log');
+        if (logPre) {
+          logPre.style.display = 'block';
+          logPre.textContent = mode === 'cluster'
+            ? '[Slurm] Enumerating contingencies & syncing code to cluster…\n'
+            : '[Local] Spawning parallel persistent workers (~70% CPU cores)…\n';
         }
+        if (batchBody) batchBody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:20px;color:var(--muted)"><span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:8px"></span>${mode === 'cluster' ? 'Syncing code &amp; queuing Slurm Job Array…' : 'Loading grid on local workers (70% cores)…'} Live contingency table will appear shortly.</td></tr>`;
+      }
+
+      try {
+        const execCfg = {
+          execution_mode: mode,
+          cluster: mode === 'cluster' ? getClusterConfig() : null,
+        };
+        if (mode === 'cluster' && !execCfg.cluster.username) {
+          throw new Error('Please enter the cluster username before running on the cluster.');
+        }
+        const qCfg = getContQueueConfig();
         const res = await fetch('/api/run-contingency-batch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -3948,6 +4225,7 @@
             study_type: currentData.study || 'RMS',
             types: ['generator', 'line', 'transformer'],
             resume_previous: Boolean(resumePrevious),
+            ...qCfg,
             ...execCfg,
           }),
         });
@@ -3955,29 +4233,50 @@
           const err = await res.json();
           throw new Error(err.detail || 'Failed to start N-1 scan');
         }
-        showToast(resumePrevious ? 'Continuing N-1 scan (skipping completed cases)' : 'Started N-1 contingency scan', 'success');
+        const startInfo = await res.json();
+        const modeNote = mode === 'local' && startInfo.local_workers
+          ? ` (${startInfo.local_workers}/${startInfo.total_cpus} local cores)`
+          : '';
+        showToast((resumePrevious ? 'Continuing N-1 scan' : 'Started N-1 contingency scan') + modeNote, 'success');
         pollBatchContingencyStatus();
       } catch (e) {
         stopContingencyTimer();
         statusEl.className = 'status-indicator failed';
         statusEl.innerHTML = '<span>Failed: ' + e.message + '</span>';
-        btn.disabled = false;
-        cancelBtn.style.display = 'none';
-        if (resumePrevious && contBtn) contBtn.style.display = 'inline-flex';
+        setBatchN1UiState(resumePrevious ? 'paused' : 'failed');
         showToast(e.message, 'error');
       }
     }
 
+    let _batchPollTimer = null;
+
+    function _clearBatchPollTimer() {
+      if (_batchPollTimer) {
+        clearTimeout(_batchPollTimer);
+        _batchPollTimer = null;
+      }
+    }
+
+    function _clearStaleRunningRows() {
+      if (lastBatchData && (lastBatchData.running_items || []).length > 0) {
+        const moved = lastBatchData.running_items;
+        lastBatchData.queued_items = [...moved, ...(lastBatchData.queued_items || [])];
+        lastBatchData.running_items = [];
+        lastBatchData.running_count = 0;
+        lastBatchData.queued_count = lastBatchData.queued_items.length;
+        renderBatchN1Results(lastBatchData);
+      }
+    }
+
     async function cancelBatchContingencies() {
+      _clearBatchPollTimer();
       try {
         await fetch('/api/cancel-contingency-batch', { method: 'POST' });
       } catch (e) {
         console.error('Cancel batch N-1 error:', e);
       }
-      document.getElementById('run-batch-n1-btn').disabled = false;
-      document.getElementById('cancel-batch-n1-btn').style.display = 'none';
-      const contBtn = document.getElementById('continue-batch-n1-btn');
-      if (contBtn) contBtn.style.display = 'inline-flex';
+      _clearStaleRunningRows();
+      setBatchN1UiState('paused');
       const statusEl = document.getElementById('contingency-status');
       statusEl.className = 'status-indicator idle';
       statusEl.innerHTML = '<span>N-1 scan paused — completed results kept (click ▶ Continue N-1 to resume)</span>';
@@ -3985,17 +4284,105 @@
       stopContingencyTimer();
     }
 
+    async function clearBatchContingencies() {
+      _clearBatchPollTimer();
+      try {
+        await fetch('/api/clear-contingency-batch', { method: 'POST' });
+      } catch (e) {
+        console.error('Clear batch N-1 error:', e);
+      }
+      lastBatchData = null;
+      inspectedElementId = null;
+      setBatchN1UiState('idle');
+      const card = document.getElementById('batch-n1-card');
+      if (card) card.style.display = 'none';
+      const statusEl = document.getElementById('contingency-status');
+      statusEl.className = 'status-indicator idle';
+      statusEl.innerHTML = '<span>Ready</span>';
+      stopContingencyTimer();
+      showToast('N-1 scan cleared', 'info');
+    }
+
+    let _shownBatchWarnings = new Set();
+
+    async function retryBatchWithSuggestedRam(newRamGb) {
+      const rEl = document.getElementById('cont-ram-per-task');
+      if (rEl) rEl.value = newRamGb;
+      updateContQueueSummary();
+      const banner = document.getElementById('batch-n1-retry-banner');
+      if (banner) banner.style.display = 'none';
+      await cancelBatchContingencies();
+      await runBatchContingencies(true, 'cluster');
+    }
+
+    function _renderBatchRetryBanner(suggestion) {
+      const banner = document.getElementById('batch-n1-retry-banner');
+      if (!banner) return;
+      if (!suggestion) {
+        banner.style.display = 'none';
+        return;
+      }
+      banner.style.display = 'flex';
+      banner.innerHTML = `
+        <span>⚠️ <strong>${suggestion.message}</strong></span>
+        <button class="btn btn-primary" style="padding:4px 10px;font-size:11px" onclick="retryBatchWithSuggestedRam(${suggestion.suggested_ram_gb})">
+          ↻ Retry failed/remaining with ${suggestion.suggested_ram_gb} GB RAM (+1 GB)
+        </button>
+      `;
+    }
+
     async function pollBatchContingencyStatus() {
-      const btn = document.getElementById('run-batch-n1-btn');
-      const cancelBtn = document.getElementById('cancel-batch-n1-btn');
       const statusEl = document.getElementById('contingency-status');
 
       try {
         const res = await fetch('/api/contingency-batch-status');
         const st = await res.json();
+        if (st.retry_suggestion) {
+          _renderBatchRetryBanner(st.retry_suggestion);
+        }
+        if (Array.isArray(st.warnings)) {
+          st.warnings.forEach(w => {
+            if (!_shownBatchWarnings.has(w)) {
+              _shownBatchWarnings.add(w);
+              showToast(w, 'warn', 5000);
+            }
+          });
+        }
         if (st.status === 'running') {
+          setBatchN1UiState('running');
+          const logPre = document.getElementById('batch-n1-log');
+          const hasLiveRows = Boolean(st.progress && ((st.progress.completed_count || 0) > 0 || (st.progress.running_count || 0) > 0));
+          if (logPre) {
+            if (hasLiveRows) {
+              logPre.style.display = 'none';
+            } else if (st.live_log) {
+              logPre.style.display = 'block';
+              logPre.textContent = st.live_log;
+              logPre.scrollTop = logPre.scrollHeight;
+            }
+          }
           if (st.progress) {
             renderBatchN1Results(st.progress);
+          } else {
+            const batchCard = document.getElementById('batch-n1-card');
+            const batchMeta = document.getElementById('batch-n1-meta');
+            const batchSummary = document.getElementById('batch-n1-summary');
+            const batchBody = document.getElementById('batch-n1-body');
+            if (batchCard) batchCard.style.display = 'block';
+            const slurmSt = st.slurm_state || 'STARTING';
+            const stageMsg = st.mode === 'cluster'
+              ? (slurmSt === 'PENDING'
+                  ? `Slurm Job #${st.job_id || ''} queued (PENDING) — waiting for ${st.nodes || '?'} nodes${st.reason ? ' (' + st.reason + ')' : ''}…`
+                  : `Slurm Job #${st.job_id || ''} RUNNING on ${st.nodelist || st.nodes + ' nodes'} (${st.elapsed || '0:00'}) — starting PyCOMPSs runtime & loading grid…`)
+              : 'Loading grid & building N-1 contingency queue locally…';
+            if (batchMeta) batchMeta.textContent = st.mode === 'cluster' ? `CLUSTER · ${slurmSt}` : 'LOCAL · STARTING';
+            if (batchSummary) batchSummary.innerHTML = `<div class="cluster-stat"><span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span><strong>${stageMsg}</strong></div>`;
+            if (batchBody) {
+              const logHtml = st.live_log
+                ? `<pre style="text-align:left;margin:10px auto 0;max-width:780px;padding:8px 10px;background:#0f172a;color:#cbd5e1;border-radius:6px;font-size:11px;overflow:auto;max-height:110px">${st.live_log.replace(/</g, '&lt;')}</pre>`
+                : '';
+              batchBody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:16px;color:var(--muted)"><span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:8px"></span>${stageMsg}${logHtml}</td></tr>`;
+            }
           }
           const hasProg = Boolean(st.progress && st.progress.total_contingencies > 0);
           const progTxt = hasProg
@@ -4005,32 +4392,33 @@
             if (st.nodelist) updateContClusterStrip(st.nodelist);
             const retrySuffix = st.retry_reason ? ` · ${st.retry_reason}` : '';
             statusEl.innerHTML = `<span class="spinner"></span><span>N-1 COMPSs Job ${st.job_id || ''} — ${st.slurm_state || 'RUNNING'} (${progTxt}, ${st.nodes || '?'} nodes)${retrySuffix}</span>`;
-            setTimeout(pollBatchContingencyStatus, 2500);
+            _clearBatchPollTimer();
+            _batchPollTimer = setTimeout(pollBatchContingencyStatus, 2500);
           } else {
             statusEl.innerHTML = `<span class="spinner"></span><span>Running N-1 scan locally (${progTxt})...</span>`;
-            setTimeout(pollBatchContingencyStatus, 1000);
+            _clearBatchPollTimer();
+            _batchPollTimer = setTimeout(pollBatchContingencyStatus, 1000);
           }
         } else if (st.status === 'completed' && st.data) {
           stopContingencyTimer();
           renderBatchN1Results(st.data);
           statusEl.className = 'status-indicator completed';
           statusEl.innerHTML = `<span>N-1 scan completed (${st.data.total_contingencies} cases in ${st.data.elapsed_seconds}s)</span>`;
-          btn.disabled = false;
-          cancelBtn.style.display = 'none';
+          setBatchN1UiState('completed');
         } else if (st.status === 'failed') {
           stopContingencyTimer();
           statusEl.className = 'status-indicator failed';
           statusEl.innerHTML = '<span>N-1 scan failed: ' + (st.stderr || 'Unknown error') + '</span>';
-          btn.disabled = false;
-          cancelBtn.style.display = 'none';
+          setBatchN1UiState('failed');
         } else {
           stopContingencyTimer();
-          btn.disabled = false;
-          cancelBtn.style.display = 'none';
+          _clearStaleRunningRows();
+          setBatchN1UiState('idle');
         }
       } catch (e) {
         console.error('Error polling batch N-1 status:', e);
-        setTimeout(pollBatchContingencyStatus, 2500);
+        _clearBatchPollTimer();
+        _batchPollTimer = setTimeout(pollBatchContingencyStatus, 2500);
       }
     }
 
@@ -4096,6 +4484,7 @@
         const rowCls = inspectedElementId === c.element_id ? ' class="inspected-row"' : '';
         rows.push(`
           <tr${rowCls} title="${(c.error || '').replace(/"/g, '&quot;')}">
+            <td style="color:var(--muted);font-variant-numeric:tabular-nums">${c.id != null ? '#' + c.id : '—'}</td>
             <td><strong style="color:${badgeColor}">${c.status}</strong></td>
             <td>${c.contingency_type}</td>
             <td>${c.element_name} <span style="color:var(--muted);font-size:11px">(${c.element_id})</span></td>
@@ -4113,11 +4502,12 @@
         if (!matchesFilter(it.contingency_type, 'RUNNING')) return;
         rows.push(`
           <tr style="background:rgba(0,123,255,0.05)">
-            <td><strong style="color:var(--blue)">● RUNNING</strong></td>
+            <td style="color:var(--muted);font-variant-numeric:tabular-nums">${it.id != null ? '#' + it.id : '—'}</td>
+            <td><strong style="color:var(--blue);display:inline-flex;align-items:center;gap:5px"><span class="spinner" style="width:11px;height:11px;border-width:2px"></span>RUNNING</strong></td>
             <td>${it.contingency_type}</td>
             <td>${it.element_name} <span style="color:var(--muted);font-size:11px">(${it.element_id})</span></td>
-            <td>—</td><td>—</td><td>active</td><td>…</td>
-            <td><span style="font-size:11px;color:var(--blue)">Computing</span></td>
+            <td>—</td><td>—</td><td>${it.worker || 'active'}</td><td>…</td>
+            <td><span style="font-size:11px;color:var(--blue);display:inline-flex;align-items:center;gap:5px"><span class="spinner" style="width:11px;height:11px;border-width:2px"></span>Computing</span></td>
           </tr>
         `);
       });
@@ -4135,6 +4525,7 @@
           : `<button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="prioritizeContingency('${it.element_id}')">⬆ Prioritize</button>`;
         rows.push(`
           <tr style="opacity:${isPrio ? '1' : '0.78'}">
+            <td style="color:var(--muted);font-variant-numeric:tabular-nums">${it.id != null ? '#' + it.id : '—'}</td>
             <td>${stHtml}</td>
             <td>${it.contingency_type}</td>
             <td>${it.element_name} <span style="color:var(--muted);font-size:11px">(${it.element_id})</span></td>
@@ -4144,31 +4535,41 @@
         `);
       });
 
-      tbody.innerHTML = rows.join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted)">No contingencies match the selected filter.</td></tr>';
+      tbody.innerHTML = rows.join('') || '<tr><td colspan="9" style="text-align:center;color:var(--muted)">No contingencies match the selected filter.</td></tr>';
     }
 
     // On page load, check if a analysis or contingency was already running
     // (e.g. after a page refresh) and resume the UI state accordingly.
     async function checkInitialState() {
       try {
-        const [simRes, contRes] = await Promise.all([
+        const [simRes, contRes, batchRes] = await Promise.all([
           fetch('/api/status'),
           fetch('/api/contingency-status'),
+          fetch('/api/contingency-batch-status'),
         ]);
         const simStatus = await simRes.json();
         const contStatus = await contRes.json();
+        const batchStatus = await batchRes.json();
 
-        if (simStatus.status === 'running') {
-          const cancelBtn = document.getElementById('cancel-btn');
-          const statusEl = document.getElementById('sim-status');
-          cancelBtn.style.display = 'inline-flex';
-          statusEl.className = 'status-indicator running';
-          const lbl = simStatus.mode === 'cluster'
-            ? `Slurm Job #${simStatus.job_id || ''} (${simStatus.study || ''}) — ${simStatus.slurm_state || 'RUNNING'}`
-            : `Running ${simStatus.study || ''} — ${simStatus.grid || ''}`;
-          statusEl.innerHTML = `<span class="spinner"></span><span>${lbl}</span>`;
+        const locInit = simStatus.local || (simStatus.mode === 'local' ? simStatus : { status: 'idle' });
+        const cluInit = simStatus.cluster || (simStatus.mode === 'cluster' ? simStatus : { status: 'idle' });
+        if (locInit.status === 'running' || cluInit.status === 'running') {
+          if (locInit.status === 'running') {
+            const locEl = document.getElementById('sim-status-local');
+            document.getElementById('cancel-local-btn').style.display = 'inline-flex';
+            locEl.style.display = 'inline-flex';
+            locEl.className = 'status-indicator running';
+            locEl.innerHTML = `<span class="spinner"></span><span>[Local] Running ${locInit.study || ''} — ${locInit.grid || ''}</span>`;
+          }
+          if (cluInit.status === 'running') {
+            const cluEl = document.getElementById('sim-status-cluster');
+            document.getElementById('cancel-cluster-btn').style.display = 'inline-flex';
+            cluEl.style.display = 'inline-flex';
+            cluEl.className = 'status-indicator running';
+            cluEl.innerHTML = `<span class="spinner"></span><span>[Cluster] Slurm #${cluInit.job_id || ''} (${cluInit.study || ''}) — ${cluInit.slurm_state || 'RUNNING'}</span>`;
+          }
+          _updateIdleBadgeVisibility();
           document.getElementById('log-card').style.display = 'block';
-          document.getElementById('log-output').textContent = simStatus.live_log || `${lbl}...\n`;
           pollStatus();
         }
 
@@ -4181,6 +4582,14 @@
           statusEl.className = 'status-indicator running';
           statusEl.innerHTML = `<span class="spinner"></span><span>Running — ${contStatus.info || ''}</span>`;
           pollContingencyStatus();
+        }
+
+        if (batchStatus.status === 'running') {
+          document.getElementById('no-results-contingencies').style.display = 'none';
+          document.getElementById('contingencies-content').style.display = 'block';
+          setBatchN1UiState('running');
+          document.getElementById('contingency-status').className = 'status-indicator running';
+          pollBatchContingencyStatus();
         }
       } catch (e) {
         console.error('Error checking initial state:', e);

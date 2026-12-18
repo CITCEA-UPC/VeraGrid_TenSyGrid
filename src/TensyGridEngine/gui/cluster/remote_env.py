@@ -95,6 +95,29 @@ def _req_hash() -> str:
     return hashlib.sha256(CLUSTER_REQUIREMENTS.encode("utf-8")).hexdigest()[:16]
 
 
+def _compute_src_hash(project_root: Path) -> str:
+    """Fast stat-only hash of src/VeraGridEngine and src/TensyGridEngine (~20ms)."""
+    src_dir = project_root / "src"
+    hasher = hashlib.sha256()
+    for pkg in ("VeraGridEngine", "TensyGridEngine"):
+        pkg_root = src_dir / pkg
+        if not pkg_root.exists():
+            continue
+        for dirpath, dirnames, filenames in os.walk(pkg_root):
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if d not in _EXCLUDE_DIR_NAMES and not d.startswith(".")
+            )
+            for fname in sorted(filenames):
+                fpath = Path(dirpath) / fname
+                if fpath.suffix.lower() in _EXCLUDE_SUFFIXES:
+                    continue
+                rel = fpath.relative_to(project_root).as_posix()
+                st = fpath.stat()
+                hasher.update(f"{rel}:{st.st_size}:{int(st.st_mtime)}".encode("utf-8"))
+    return hasher.hexdigest()[:16]
+
+
 def _build_src_tarball(project_root: Path) -> tuple[bytes, str]:
     """Create an in-memory .tar.gz of src/VeraGridEngine and src/TensyGridEngine."""
     src_dir = project_root / "src"
@@ -230,8 +253,8 @@ def ensure_remote_env(
                 )
             venv_installed = True
 
-        # 2. Sync src/VeraGridEngine and src/TensyGridEngine only if changed
-        tar_bytes, local_app_hash = _build_src_tarball(project_root)
+        # 2. Sync src/VeraGridEngine and src/TensyGridEngine only if changed (fast stat hash first!)
+        local_app_hash = _compute_src_hash(project_root)
         _, remote_app_hash, _ = run_remote_command(
             client,
             f"cat {shlex.quote(remote_base + '/.app_hash')} 2>/dev/null || true",
@@ -239,6 +262,7 @@ def ensure_remote_env(
         )
         code_synced = False
         if remote_app_hash.strip() != local_app_hash:
+            tar_bytes, local_app_hash = _build_src_tarball(project_root)
             remote_tar = f"{remote_base}/app_sync.tar.gz"
             sftp = client.open_sftp()
             try:

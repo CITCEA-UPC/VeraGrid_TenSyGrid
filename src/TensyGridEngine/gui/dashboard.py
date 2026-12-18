@@ -42,6 +42,7 @@ from cluster import (
     setup_ssh_key,
     submit_compss_job,
     submit_sbatch_job,
+    submit_slurm_array_batch,
 )
 
 app = FastAPI(title="TenSyGrid Stability Monitor")
@@ -55,6 +56,7 @@ SCRIPT_PATH = TENSYGRID_DIR / "small_signal_analysis_main.py"
 EMT_SCRIPT_PATH = TENSYGRID_DIR / "small_signal_analysis_main_emt.py"
 CONTINGENCY_SCRIPT_PATH = TENSYGRID_DIR / "run_contingency.py"
 CONTINGENCY_BATCH_SCRIPT_PATH = TENSYGRID_DIR / "run_contingency_batch_compss.py"
+CONTINGENCY_ARRAY_WORKER_PATH = TENSYGRID_DIR / "run_contingency_array_worker.py"
 
 EMT_STUDY_TYPES = ("EMT", "EMT_FAST")
 STUDY_TYPES = ("RMS",) + EMT_STUDY_TYPES
@@ -106,8 +108,10 @@ VENV_PYTHON = _find_venv_python()
 
 _running_process: Optional[subprocess.Popen] = None
 _running_remote_job: Optional[RemoteJob] = None
-_current_grid: Optional[str] = None
-_current_study: Optional[str] = None
+_local_grid: Optional[str] = None
+_local_study: Optional[str] = None
+_remote_grid: Optional[str] = None
+_remote_study: Optional[str] = None
 _running_logs: Optional[tuple[Path, Path]] = None
 _run_queue: list[dict] = []
 
@@ -117,6 +121,7 @@ _contingency_info: Optional[str] = None
 _contingency_logs: Optional[tuple[Path, Path]] = None
 
 _batch_process: Optional[subprocess.Popen] = None
+_batch_local_procs: list[subprocess.Popen] = []
 _batch_remote_job: Optional[RemoteJob] = None
 _batch_info: Optional[str] = None
 _batch_logs: Optional[tuple[Path, Path]] = None
@@ -187,6 +192,9 @@ class BatchContingencyRequest(BaseModel):
     execution_mode: str = "local"
     cluster: Optional[ClusterConfigPayload] = None
     resume_previous: bool = False
+    max_parallel: int = 12
+    cores_per_task: int = 1
+    ram_per_task_gb: int = 3
 
 
 def _new_log_paths(prefix: str) -> tuple[Path, Path]:
@@ -382,19 +390,29 @@ def get_available_grids() -> list[dict]:
     return grids
 
 
+_PRECOMPUTED_CACHE: dict[str, tuple[float, dict]] = {}
+
+
 def get_precomputed_results() -> list[dict]:
     results = []
     if not PRECOMPUTED_DIR.exists():
         return results
-    
+
+    seen: set[str] = set()
     for f in sorted(PRECOMPUTED_DIR.iterdir()):
         if f.suffix == '.tensygrid':
+            seen.add(f.name)
             try:
+                mtime = f.stat().st_mtime
+                cached = _PRECOMPUTED_CACHE.get(f.name)
+                if cached is not None and cached[0] == mtime:
+                    results.append(cached[1])
+                    continue
                 with open(f, 'rb') as fp:
                     data = pickle.load(fp)
                 study = _infer_study_type(data, f.name)
                 assessment = _assess_result(data, study)
-                results.append({
+                entry = {
                     'filename': f.name,
                     'grid_name': data.get('grid_name', f.stem),
                     'study': study,
@@ -406,9 +424,11 @@ def get_precomputed_results() -> list[dict]:
                     'margin': assessment['margin'],
                     'margin_definition': assessment['margin_definition'],
                     'n_eigenvalues': data.get('n_eigenvalues', 0),
-                    'modified': f.stat().st_mtime,
+                    'modified': mtime,
                     'elapsed_seconds': data.get('elapsed_seconds'),
-                })
+                }
+                _PRECOMPUTED_CACHE[f.name] = (mtime, entry)
+                results.append(entry)
             except Exception as e:
                 results.append({
                     'filename': f.name,
@@ -417,6 +437,9 @@ def get_precomputed_results() -> list[dict]:
                     'error': str(e),
                     'modified': f.stat().st_mtime,
                 })
+    for stale in list(_PRECOMPUTED_CACHE.keys()):
+        if stale not in seen:
+            _PRECOMPUTED_CACHE.pop(stale, None)
     results.sort(key=lambda r: r.get('modified', 0.0), reverse=True)
     return results
 
@@ -568,7 +591,7 @@ async def cluster_load_run(req: ClusterRunActionRequest):
 
 @app.post("/api/cluster/runs/resume")
 async def cluster_resume_run(req: ClusterRunActionRequest):
-    global _running_remote_job, _current_grid, _batch_remote_job, _last_batch_remote_job, _batch_info
+    global _running_remote_job, _remote_grid, _remote_study, _batch_remote_job, _last_batch_remote_job, _batch_info
     try:
         job = await asyncio.to_thread(
             build_resume_job,
@@ -577,13 +600,14 @@ async def cluster_resume_run(req: ClusterRunActionRequest):
             req.username,
             req.run_id,
         )
-        if job.kind == "contingency_batch":
+        if job.kind in ("contingency_batch", "contingency_array"):
             _batch_remote_job = job
             _last_batch_remote_job = job
             _batch_info = job.label
         else:
             _running_remote_job = job
-            _current_grid = job.grid_filename
+            _remote_grid = job.grid_filename
+            _remote_study = job.study_type
         return {
             "status": "resumed",
             "kind": job.kind,
@@ -654,7 +678,7 @@ async def cluster_gos_xml(cfg: ClusterConfigPayload):
 
 
 async def _start_single_run(request: RunRequest) -> dict:
-    global _running_process, _running_remote_job, _current_grid, _current_study, _running_logs
+    global _running_process, _running_remote_job, _local_grid, _local_study, _remote_grid, _remote_study, _running_logs
 
     grid_path = GRIDS_DIR / request.grid_filename
     if not grid_path.exists():
@@ -663,9 +687,6 @@ async def _start_single_run(request: RunRequest) -> dict:
     study_type = request.study_type.upper()
     if study_type not in STUDY_TYPES:
         raise HTTPException(status_code=400, detail=f"Unknown study type: {request.study_type}")
-
-    _current_grid = request.grid_filename
-    _current_study = study_type
 
     if study_type in EMT_STUDY_TYPES:
         script_path = EMT_SCRIPT_PATH
@@ -676,8 +697,6 @@ async def _start_single_run(request: RunRequest) -> dict:
 
     if request.execution_mode == "cluster":
         if request.cluster is None or not request.cluster.username:
-            _current_grid = None
-            _current_study = None
             raise HTTPException(status_code=400, detail="Cluster username must be configured before running.")
         cfg = request.cluster
         try:
@@ -702,6 +721,8 @@ async def _start_single_run(request: RunRequest) -> dict:
                 notify_email=cfg.notify_email,
             )
             _running_remote_job = job
+            _remote_grid = request.grid_filename
+            _remote_study = study_type
             return {
                 "status": "started",
                 "mode": "cluster",
@@ -711,10 +732,10 @@ async def _start_single_run(request: RunRequest) -> dict:
                 **meta,
             }
         except Exception as exc:
-            _current_grid = None
-            _current_study = None
             raise HTTPException(status_code=500, detail=str(exc))
 
+    _local_grid = request.grid_filename
+    _local_study = study_type
     _remove_logs(_running_logs)
     _running_process, _running_logs = _spawn_logged(
         [str(VENV_PYTHON), str(script_path), request.grid_filename, *extra_args],
@@ -755,8 +776,12 @@ async def _start_next_queued_if_any() -> Optional[dict]:
 
 @app.post("/api/run")
 async def run_simulation(request: RunRequest):
-    is_busy = (_running_process is not None and _running_process.poll() is None) or _running_remote_job is not None
-    if is_busy:
+    # Cluster runs submit independently to Slurm and never block or get blocked by local runs.
+    if request.execution_mode == "cluster":
+        return await _start_single_run(request)
+
+    local_busy = _running_process is not None and _running_process.poll() is None
+    if local_busy:
         grid_path = GRIDS_DIR / request.grid_filename
         if not grid_path.exists():
             raise HTTPException(status_code=404, detail="Grid file not found")
@@ -766,13 +791,13 @@ async def run_simulation(request: RunRequest):
         req_copy = RunRequest(
             grid_filename=request.grid_filename,
             study_type=study_type,
-            execution_mode=request.execution_mode,
-            cluster=request.cluster,
+            execution_mode="local",
+            cluster=None,
         )
         _run_queue.append({"request": req_copy})
         return {
             "status": "queued",
-            "mode": request.execution_mode,
+            "mode": "local",
             "grid": request.grid_filename,
             "study": study_type,
             "queue_length": len(_run_queue),
@@ -783,7 +808,7 @@ async def run_simulation(request: RunRequest):
 
 @app.post("/api/run-all-modes")
 async def run_all_modes(request: RunBatchModesRequest):
-    global _running_remote_job, _current_grid, _current_study
+    global _running_remote_job, _remote_grid, _remote_study
     grid_path = GRIDS_DIR / request.grid_filename
     if not grid_path.exists():
         raise HTTPException(status_code=404, detail="Grid file not found")
@@ -821,11 +846,10 @@ async def run_all_modes(request: RunBatchModesRequest):
                 notify_email=cfg.notify_email,
             )
             submitted.append({"study": st, "job_id": job.job_id, **meta})
-            # Track the first submitted job in the live status bar if nothing is currently tracked
-            if idx == 0 and _running_remote_job is None and (_running_process is None or _running_process.poll() is not None):
+            if idx == 0:
                 _running_remote_job = job
-                _current_grid = request.grid_filename
-                _current_study = st
+                _remote_grid = request.grid_filename
+                _remote_study = st
         return {
             "status": "started",
             "mode": "cluster",
@@ -833,7 +857,7 @@ async def run_all_modes(request: RunBatchModesRequest):
             "submitted": submitted,
         }
 
-    # Local mode: start first immediately if idle, queue the rest
+    # Local mode: start first immediately if local slot is idle, queue the rest
     first_res = None
     for st in valid_studies:
         r = RunRequest(
@@ -864,118 +888,124 @@ async def clear_run_queue():
 
 @app.get("/api/status")
 async def get_status():
-    global _running_process, _running_remote_job, _current_grid, _current_study, _running_logs
+    global _running_process, _running_remote_job, _local_grid, _local_study, _remote_grid, _remote_study, _running_logs
 
+    # 1. Poll Cluster slot independently
+    cluster_state: dict = {"status": "idle", "mode": "cluster", "grid": None, "study": None}
     if _running_remote_job is not None:
         try:
             res = await asyncio.to_thread(poll_compss_job, _running_remote_job, PRECOMPUTED_DIR)
+            res["mode"] = "cluster"
+            res["grid"] = res.get("grid") or _remote_grid
+            res["study"] = _remote_study
+            new_job = res.pop("new_job", None)
+            if new_job is not None:
+                _running_remote_job = new_job
+            elif res["status"] in ("completed", "failed"):
+                _running_remote_job = None
+                _remote_grid = None
+                _remote_study = None
+            cluster_state = res
         except Exception as exc:
-            return {
+            cluster_state = {
                 "status": "running",
                 "mode": "cluster",
-                "grid": _current_grid,
-                "study": _current_study,
+                "grid": _remote_grid,
+                "study": _remote_study,
                 "job_id": _running_remote_job.job_id,
                 "slurm_state": f"SSH retry: {exc}",
-                "queue": _queue_summary(),
             }
-        res["mode"] = "cluster"
-        res["study"] = _current_study
-        new_job = res.pop("new_job", None)
-        if new_job is not None:
-            _running_remote_job = new_job
-        elif res["status"] in ("completed", "failed"):
-            _running_remote_job = None
-            _current_grid = None
-            _current_study = None
-            next_started = await _start_next_queued_if_any()
-            if next_started is not None:
-                res["next_started"] = next_started
-        res["queue"] = _queue_summary()
-        return res
 
+    # 2. Poll Local slot independently
+    local_state: dict = {"status": "idle", "mode": "local", "grid": None, "study": None}
     if _running_process is None:
         if _run_queue:
-            await _start_next_queued_if_any()
-            return {
+            started = await _start_next_queued_if_any()
+            if started is not None:
+                local_state = {
+                    "status": "running",
+                    "mode": "local",
+                    "grid": _local_grid,
+                    "study": _local_study,
+                }
+    else:
+        poll = _running_process.poll()
+        if poll is None:
+            live_log = ""
+            if _running_logs is not None:
+                out_txt = _read_log(_running_logs[0])
+                err_txt = _read_log(_running_logs[1])
+                combined = (out_txt + ("\n" + err_txt if err_txt.strip() else "")).strip()
+                live_log = "\n".join(combined.splitlines()[-35:]) if combined else ""
+            local_state = {
                 "status": "running",
                 "mode": "local",
-                "grid": _current_grid,
-                "study": _current_study,
-                "queue": _queue_summary(),
+                "grid": _local_grid,
+                "study": _local_study,
+                "pid": _running_process.pid,
+                "live_log": live_log,
             }
-        return {"status": "idle", "grid": None, "queue": []}
+        else:
+            stdout, stderr = _read_process_logs(_running_logs)
+            _running_logs = None
+            local_state = {
+                "status": "completed" if poll == 0 else "failed",
+                "mode": "local",
+                "grid": _local_grid,
+                "study": _local_study,
+                "returncode": poll,
+                "stdout": stdout[-2000:] if stdout else "",
+                "stderr": stderr[-2000:] if stderr else "",
+            }
+            _running_process = None
+            _local_grid = None
+            _local_study = None
+            next_started = await _start_next_queued_if_any()
+            if next_started is not None:
+                local_state["next_started"] = next_started
 
-    poll = _running_process.poll()
-
-    if poll is None:
-        live_log = ""
-        if _running_logs is not None:
-            out_txt = _read_log(_running_logs[0])
-            err_txt = _read_log(_running_logs[1])
-            combined = (out_txt + ("\n" + err_txt if err_txt.strip() else "")).strip()
-            live_log = "\n".join(combined.splitlines()[-35:]) if combined else ""
-        return {
-            "status": "running",
-            "mode": "local",
-            "grid": _current_grid,
-            "study": _current_study,
-            "pid": _running_process.pid,
-            "live_log": live_log,
-            "queue": _queue_summary(),
-        }
-
-    stdout, stderr = _read_process_logs(_running_logs)
-    _running_logs = None
-
-    result = {
-        "status": "completed" if poll == 0 else "failed",
-        "mode": "local",
-        "grid": _current_grid,
-        "study": _current_study,
-        "returncode": poll,
-        "stdout": stdout[-2000:] if stdout else "",
-        "stderr": stderr[-2000:] if stderr else "",
+    # Backward-compatible top-level summary
+    primary = local_state if local_state["status"] != "idle" else cluster_state
+    return {
+        **primary,
+        "local": local_state,
+        "cluster": cluster_state,
+        "queue": _queue_summary(),
     }
-
-    _running_process = None
-    _current_grid = None
-    _current_study = None
-    next_started = await _start_next_queued_if_any()
-    if next_started is not None:
-        result["next_started"] = next_started
-    result["queue"] = _queue_summary()
-
-    return result
 
 
 @app.post("/api/cancel")
-async def cancel_simulation():
-    global _running_process, _running_remote_job, _current_grid, _running_logs
+async def cancel_simulation(mode: Optional[str] = None):
+    global _running_process, _running_remote_job, _local_grid, _local_study, _remote_grid, _remote_study, _running_logs
 
-    if _running_remote_job is not None:
+    cancelled = []
+    if mode in (None, "cluster") and _running_remote_job is not None:
         job = _running_remote_job
-        grid = _current_grid
+        grid = _remote_grid
         _running_remote_job = None
-        _current_grid = None
+        _remote_grid = None
+        _remote_study = None
         await asyncio.to_thread(cancel_compss_job, job)
-        return {"status": "cancelled", "mode": "cluster", "grid": grid, "job_id": job.job_id}
+        cancelled.append({"mode": "cluster", "grid": grid, "job_id": job.job_id})
 
-    if _running_process is None or _running_process.poll() is not None:
+    if mode in (None, "local") and _running_process is not None and _running_process.poll() is None:
+        _running_process.terminate()
+        try:
+            _running_process.wait(timeout=5)
+        except Exception:
+            _running_process.kill()
+        grid = _local_grid
+        _running_process = None
+        _local_grid = None
+        _local_study = None
+        _remove_logs(_running_logs)
+        _running_logs = None
+        cancelled.append({"mode": "local", "grid": grid})
+
+    if not cancelled:
         raise HTTPException(status_code=404, detail="No simulation running")
 
-    _running_process.terminate()
-    try:
-        _running_process.wait(timeout=5)
-    except Exception:
-        _running_process.kill()
-
-    grid = _current_grid
-    _running_process = None
-    _current_grid = None
-    _remove_logs(_running_logs)
-    _running_logs = None
-    return {"status": "cancelled", "mode": "local", "grid": grid}
+    return {"status": "cancelled", "cancelled": cancelled, **cancelled[0]}
 
 
 @app.post("/api/cancel-contingency")
@@ -1187,12 +1217,117 @@ async def get_contingency_status():
     return result
 
 
+def _aggregate_local_array_progress(local_dir: Path, workers_alive: bool) -> Optional[dict]:
+    """Aggregate queue.json + partial/*.json + running/*.json + priority.json locally."""
+    qfile = local_dir / "queue.json"
+    if not qfile.exists():
+        return None
+    try:
+        q = json.loads(qfile.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    items = q.get("items", [])
+    id_by_eid = {it["element_id"]: it.get("id") for it in items}
+    prio: list[str] = []
+    pfile = local_dir / "priority.json"
+    if pfile.exists():
+        try:
+            prio = [str(x) for x in json.loads(pfile.read_text(encoding="utf-8"))]
+        except Exception:
+            prio = []
+
+    done: list[dict] = []
+    done_ids: set[str] = set()
+    pdir = local_dir / "partial"
+    if pdir.exists():
+        for pf in pdir.glob("*.json"):
+            try:
+                d = json.loads(pf.read_text(encoding="utf-8"))
+                eid = d.get("element_id")
+                if not eid or eid in done_ids:
+                    continue
+                done_ids.add(eid)
+                st = d.get("status", "STABLE")
+                cid = id_by_eid.get(eid)
+                if st == "ERROR":
+                    done.append({
+                        "id": cid, "contingency_type": d.get("contingency_type", ""),
+                        "element_id": eid, "element_name": d.get("element_name", eid),
+                        "status": "ERROR", "stable": False, "margin": None,
+                        "worst_damping": None, "n_eigenvalues": 0,
+                        "elapsed_seconds": d.get("elapsed_seconds"),
+                        "worker": d.get("worker", "local"), "has_detail": False,
+                        "error": d.get("error", "Error"),
+                    })
+                else:
+                    cm = d.get("critical_modes") or []
+                    wd = min((m["damping"] for m in cm if "damping" in m), default=None)
+                    done.append({
+                        "id": cid, "contingency_type": d.get("contingency_type", ""),
+                        "element_id": eid, "element_name": d.get("element_name", eid),
+                        "status": st, "stable": bool(d.get("stable", False)),
+                        "margin": d.get("margin"), "worst_damping": wd,
+                        "n_eigenvalues": d.get("n_eigenvalues", 0),
+                        "elapsed_seconds": d.get("elapsed_seconds"),
+                        "worker": d.get("worker", "local"), "has_detail": True, "error": None,
+                    })
+            except Exception:
+                pass
+
+    running: list[dict] = []
+    running_ids: set[str] = set()
+    rdir = local_dir / "running"
+    if workers_alive and rdir.exists():
+        for rf in rdir.glob("*.json"):
+            try:
+                rd = json.loads(rf.read_text(encoding="utf-8"))
+                eid = rd.get("element_id")
+                if eid and eid not in done_ids:
+                    running_ids.add(eid)
+                    running.append({
+                        "id": rd.get("id", id_by_eid.get(eid)),
+                        "contingency_type": rd.get("contingency_type", ""),
+                        "element_id": eid, "element_name": rd.get("element_name", eid),
+                        "worker": rd.get("worker", "local"),
+                    })
+            except Exception:
+                pass
+
+    sev = {"UNSTABLE": 0, "ERROR": 1, "MARGINAL": 2, "STABLE": 3}
+    done.sort(key=lambda r: (sev.get(r["status"], 4), -(r["margin"] if r["margin"] is not None else -1e9)))
+    prio_set = set(prio)
+    queued = [it for it in items if it["element_id"] not in done_ids and it["element_id"] not in running_ids]
+    queued.sort(key=lambda it: (0 if it["element_id"] in prio_set else 1))
+    workers = sorted({r["worker"] for r in done if r.get("worker")} | {r["worker"] for r in running if r.get("worker")})
+
+    return {
+        "grid_name": q.get("grid_name", ""),
+        "study": q.get("study", "RMS"),
+        "compss_active": False,
+        "total_contingencies": len(items),
+        "completed_count": len(done),
+        "running_count": len(running),
+        "queued_count": len(queued),
+        "unstable_count": sum(1 for r in done if r["status"] == "UNSTABLE"),
+        "marginal_count": sum(1 for r in done if r["status"] == "MARGINAL"),
+        "stable_count": sum(1 for r in done if r["status"] == "STABLE"),
+        "error_count": sum(1 for r in done if r["status"] == "ERROR"),
+        "workers_used": workers,
+        "elapsed_seconds": round(float(q.get("prev_elapsed", 0.0)) + max(0.0, time.time() - float(q.get("t_start", time.time()))), 2),
+        "contingencies": done,
+        "running_items": running,
+        "queued_items": queued,
+        "priority_ids": [p for p in prio if any(it["element_id"] == p for it in queued)],
+    }
+
+
 @app.post("/api/run-contingency-batch")
 async def run_contingency_batch(request: BatchContingencyRequest):
-    global _batch_process, _batch_remote_job, _batch_info, _batch_logs
+    global _batch_process, _batch_local_procs, _batch_remote_job, _batch_info, _batch_logs
     global _batch_local_dir, _last_batch_remote_job, _last_batch_local_dir
 
-    if (_batch_process is not None and _batch_process.poll() is None) or _batch_remote_job is not None:
+    local_alive = any(p.poll() is None for p in _batch_local_procs) or (_batch_process is not None and _batch_process.poll() is None)
+    if local_alive or _batch_remote_job is not None:
         raise HTTPException(status_code=409, detail=f"Batch N-1 scan already running: {_batch_info}")
 
     grid_path = GRIDS_DIR / request.grid_filename
@@ -1211,8 +1346,9 @@ async def run_contingency_batch(request: BatchContingencyRequest):
             _batch_info = None
             raise HTTPException(status_code=400, detail="Cluster username must be configured before running.")
         cfg = request.cluster
-        worker_nodes = max(1, (len(cfg.selected_nodes) or cfg.max_machines) - 1)
-        window = max(4, min(24, worker_nodes * max(1, cfg.cores_per_node)))
+        n_nodes_req = len(cfg.selected_nodes) or cfg.max_machines
+        worker_nodes = 1 if n_nodes_req == 1 else max(1, n_nodes_req - 1)
+        window = max(4, min(128, worker_nodes * max(1, cfg.cores_per_node)))
         reuse_dir = (
             _last_batch_remote_job.run_dir
             if (request.resume_previous and _last_batch_remote_job is not None
@@ -1222,28 +1358,19 @@ async def run_contingency_batch(request: BatchContingencyRequest):
         )
         try:
             job, meta = await asyncio.to_thread(
-                submit_compss_job,
-                kind="contingency_batch",
-                script_rel_path=CONTINGENCY_BATCH_SCRIPT_PATH.name,
-                script_args=[
-                    "--grid", request.grid_filename,
-                    "--study", study_type,
-                    "--types", types_csv,
-                    "--window", str(window),
-                ],
-                label=_batch_info,
+                submit_slurm_array_batch,
                 grid_filename=request.grid_filename,
                 study_type=study_type,
+                types_csv=types_csv,
+                label=_batch_info,
                 project_root=PROJECT_ROOT,
                 host=cfg.host,
                 port=cfg.port,
                 username=cfg.username,
                 partition=cfg.partition,
-                max_machines=cfg.max_machines,
-                cores_per_node=cfg.cores_per_node,
-                ram_gb=cfg.ram_gb,
-                exec_time_min=cfg.exec_time_min,
-                result_json_name="batch_n1_result.json",
+                max_parallel=request.max_parallel,
+                cores_per_task=request.cores_per_task,
+                ram_per_task_gb=request.ram_per_task_gb,
                 selected_nodes=cfg.selected_nodes,
                 notify_email=cfg.notify_email,
                 reuse_run_dir=reuse_dir,
@@ -1272,31 +1399,76 @@ async def run_contingency_batch(request: BatchContingencyRequest):
     _last_batch_local_dir = local_dir
     _last_batch_remote_job = None
 
-    _batch_process, _batch_logs = _spawn_logged(
+    # Initialize local queue.json & pre-claim completed partials
+    init_res = await asyncio.to_thread(
+        subprocess.run,
         [
             str(VENV_PYTHON),
-            str(CONTINGENCY_BATCH_SCRIPT_PATH),
+            str(CONTINGENCY_ARRAY_WORKER_PATH),
+            "init",
+            "--run-dir", str(local_dir),
             "--grid", request.grid_filename,
             "--study", study_type,
             "--types", types_csv,
-            "--progress-dir", str(local_dir),
-            "--output-json", str(local_dir / "batch_n1_result.json"),
-            "--window", "1",
         ],
-        prefix="contingency_batch",
         cwd=TENSYGRID_DIR,
+        capture_output=True,
+        text=True,
     )
+    if init_res.returncode != 0:
+        _batch_info = None
+        raise HTTPException(status_code=500, detail=f"Failed to initialize local N-1 queue: {(init_res.stderr or init_res.stdout)[-1000:]}")
+
+    counts = {"remaining": 1}
+    for line in reversed((init_res.stdout or "").splitlines()):
+        line = line.strip()
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                counts = json.loads(line)
+                break
+            except Exception:
+                pass
+
+    # Default local parallelism: 70% of available CPU cores (at least 1)
+    n_cpu = os.cpu_count() or 4
+    n_workers = max(1, int(n_cpu * 0.70))
+    n_workers = min(n_workers, max(1, int(counts.get("remaining", 1))))
+
+    worker_env = os.environ.copy()
+    worker_env["PYTHONUNBUFFERED"] = "1"
+    worker_env["OMP_NUM_THREADS"] = "1"
+    worker_env["OPENBLAS_NUM_THREADS"] = "1"
+    worker_env["MKL_NUM_THREADS"] = "1"
+
+    _batch_local_procs = []
+    for _ in range(n_workers):
+        p = subprocess.Popen(
+            [
+                str(VENV_PYTHON), "-u",
+                str(CONTINGENCY_ARRAY_WORKER_PATH),
+                "work-loop",
+                "--run-dir", str(local_dir),
+            ],
+            cwd=TENSYGRID_DIR,
+            env=worker_env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        _batch_local_procs.append(p)
+    _batch_process = None
+
     return {
         "status": "started",
         "mode": "local",
         "info": _batch_info,
-        "pid": _batch_process.pid,
+        "local_workers": n_workers,
+        "total_cpus": n_cpu,
     }
 
 
 @app.get("/api/contingency-batch-status")
 async def get_contingency_batch_status():
-    global _batch_process, _batch_remote_job, _batch_info, _batch_logs, _last_batch_remote_job
+    global _batch_process, _batch_local_procs, _batch_remote_job, _batch_info, _batch_logs, _last_batch_remote_job
 
     if _batch_remote_job is not None:
         try:
@@ -1319,6 +1491,28 @@ async def get_contingency_batch_status():
             _batch_remote_job = None
             _batch_info = None
         return res
+
+    if _batch_local_procs and _batch_local_dir is not None:
+        alive_count = sum(1 for p in _batch_local_procs if p.poll() is None)
+        progress_data = _aggregate_local_array_progress(_batch_local_dir, workers_alive=(alive_count > 0))
+        if alive_count > 0:
+            return {
+                "status": "running",
+                "mode": "local",
+                "info": _batch_info,
+                "local_workers": alive_count,
+                "progress": progress_data,
+            }
+        _batch_local_procs = []
+        info = _batch_info
+        _batch_info = None
+        return {
+            "status": "completed" if progress_data is not None else "failed",
+            "mode": "local",
+            "info": info,
+            "data": progress_data,
+            "stderr": "" if progress_data is not None else "Local N-1 workers exited without results",
+        }
 
     if _batch_process is None:
         return {"status": "idle", "info": None}
@@ -1433,7 +1627,7 @@ async def get_batch_contingency_detail(element_id: str):
 
 @app.post("/api/cancel-contingency-batch")
 async def cancel_contingency_batch():
-    global _batch_process, _batch_remote_job, _batch_info, _batch_logs, _last_batch_remote_job
+    global _batch_process, _batch_local_procs, _batch_remote_job, _batch_info, _batch_logs, _last_batch_remote_job
 
     if _batch_remote_job is not None:
         job = _batch_remote_job
@@ -1443,6 +1637,20 @@ async def cancel_contingency_batch():
         _batch_info = None
         await asyncio.to_thread(cancel_compss_job, job)
         return {"status": "paused", "mode": "cluster", "info": info, "job_id": job.job_id, "can_resume": True}
+
+    if _batch_local_procs:
+        for p in _batch_local_procs:
+            if p.poll() is None:
+                p.terminate()
+        for p in _batch_local_procs:
+            try:
+                p.wait(timeout=3)
+            except Exception:
+                p.kill()
+        info = _batch_info
+        _batch_local_procs = []
+        _batch_info = None
+        return {"status": "paused", "mode": "local", "info": info, "can_resume": True}
 
     if _batch_process is None or _batch_process.poll() is not None:
         raise HTTPException(status_code=404, detail="No batch contingency scan running")
@@ -1459,6 +1667,60 @@ async def cancel_contingency_batch():
     _remove_logs(_batch_logs)
     _batch_logs = None
     return {"status": "paused", "mode": "local", "info": info, "can_resume": True}
+
+
+@app.post("/api/clear-contingency-batch")
+async def clear_contingency_batch():
+    """Stop any running N-1 scan and clear saved/paused N-1 state and partial files."""
+    global _batch_process, _batch_local_procs, _batch_remote_job, _last_batch_remote_job, _batch_info, _batch_logs, _batch_local_dir, _last_batch_local_dir
+
+    if _batch_remote_job is not None:
+        job = _batch_remote_job
+        _batch_remote_job = None
+        try:
+            await asyncio.to_thread(cancel_compss_job, job)
+        except Exception:
+            pass
+
+    for p in _batch_local_procs:
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=3)
+            except Exception:
+                p.kill()
+    _batch_local_procs = []
+
+    if _batch_process is not None and _batch_process.poll() is None:
+        _batch_process.terminate()
+        try:
+            _batch_process.wait(timeout=5)
+        except Exception:
+            _batch_process.kill()
+    _batch_process = None
+    _remove_logs(_batch_logs)
+    _batch_logs = None
+    _last_batch_remote_job = None
+    _batch_info = None
+
+    for d in (_batch_local_dir, _last_batch_local_dir):
+        if d is not None and d.exists():
+            for fname in ("progress.json", "priority.json", "batch_n1_result.json"):
+                try:
+                    (d / fname).unlink(missing_ok=True)
+                except Exception:
+                    pass
+            pdir = d / "partial"
+            if pdir.exists():
+                for pf in pdir.glob("*.json"):
+                    try:
+                        pf.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+    _batch_local_dir = None
+    _last_batch_local_dir = None
+
+    return {"status": "cleared"}
 
 
 if __name__ == "__main__":

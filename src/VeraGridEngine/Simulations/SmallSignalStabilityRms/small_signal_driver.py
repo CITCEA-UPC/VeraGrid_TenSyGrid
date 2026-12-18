@@ -275,6 +275,88 @@ def compute_damping_ratios_and_frequencies(eigenvalues: Vec,
 
 
 
+def _solve_reduced_pencil_eigenproblem(
+    A_csc: sp.csc_matrix,
+    E_raw_csc: sp.csc_matrix,
+    block_size: int = 128,
+) -> tuple[Vec, Mat, Mat] | None:
+    """
+    Exact low-rank shift-and-invert reduction for the generalized DAE pencil
+    ``A v = lambda (-E_raw) v``.
+
+    When ``E_tilde = -E_raw`` has ``r << N`` nonzero rows (indexed by
+    ``diff_rows``), it factors as ``E_tilde = P_r E_small`` with
+    ``P_r in R^{N x r}`` and ``E_small = E_tilde[diff_rows, :] in R^{r x N}``.
+    For any real shift ``sigma`` such that ``A_sigma = A - sigma E_tilde`` is
+    nonsingular, the finite spectrum of ``(A, E_tilde)`` maps bijectively via
+    ``mu = 1 / (lambda - sigma)`` to the nonzero spectrum of the ``r x r``
+    matrix ``M = E_small A_sigma^{-1} P_r = E_small Y``:
+
+    - Eigenvalues: ``lambda = sigma + 1 / mu``
+    - Right eigenvectors: ``v = Y u_R``
+    - Left eigenvectors (differential-row projection): ``w_raw[diff_rows, :] = u_L``
+      where ``u_L^H M = mu u_L^H`` (as returned by ``scipy.linalg.eig``).
+      Because ``E_raw`` is zero outside ``diff_rows``, ``E_raw^T (P_r u_L.conj())``
+      is proportional to ``E_raw^T w_full`` by the exact scalar ``1 / mu``, so
+      generalized participation factors ``|v_ki (w_i^T E_raw)_k|`` are exact
+      without solving the transpose linear system.
+
+    Returns ``(eigenvalues, w_raw, v)`` or ``None`` if sparse LU fails for all
+    shift candidates (caller should fall back to dense ``scipy.linalg.eig``).
+    """
+    n_total = A_csc.shape[0]
+    E_tilde_csr = (-E_raw_csc).tocsr()
+    diff_rows = np.where(np.diff(E_tilde_csr.indptr) > 0)[0]
+    r = int(diff_rows.size)
+    if r == 0 or r >= n_total:
+        return None
+
+    E_small = E_tilde_csr[diff_rows, :].tocsr()
+    E_tilde_csc = E_tilde_csr.tocsc()
+
+    Y: np.ndarray | None = None
+    M: np.ndarray | None = None
+    chosen_sigma: float | None = None
+
+    # Prefer shifts bounded away from both lambda=0 (structural slack-angle
+    # mode) and common integer real poles to keep cond(A - sigma E_tilde) small.
+    for sigma in (0.37, 1.37, -0.37, 0.01, 1.0e-4):
+        try:
+            A_sigma = (A_csc - sigma * E_tilde_csc).tocsc()
+            lu = spla.splu(A_sigma)
+            Y_cand = np.empty((n_total, r), dtype=np.float64)
+            for j0 in range(0, r, block_size):
+                j1 = min(j0 + block_size, r)
+                bs = j1 - j0
+                rhs = np.zeros((n_total, bs), dtype=np.float64)
+                rhs[diff_rows[j0:j1], np.arange(bs)] = 1.0
+                Y_cand[:, j0:j1] = lu.solve(rhs)
+            M_cand = E_small @ Y_cand
+            if np.all(np.isfinite(M_cand)):
+                Y = Y_cand
+                M = M_cand
+                chosen_sigma = sigma
+                break
+        except Exception:
+            continue
+
+    if Y is None or M is None or chosen_sigma is None:
+        return None
+
+    mu, u_L_raw, u_R = la.eig(M, left=True, right=True)
+    mu_abs = np.abs(mu)
+    mu_max = float(np.max(mu_abs)) if mu_abs.size else 1.0
+    mu_tol = max(1.0e-12 * mu_max, 1.0e-10)
+    valid = np.isfinite(mu) & (mu_abs > mu_tol)
+
+    eigenvalues = chosen_sigma + 1.0 / mu[valid]
+    v = Y @ u_R[:, valid]
+    w_raw = np.zeros((n_total, v.shape[1]), dtype=np.complex128)
+    w_raw[diff_rows, :] = u_L_raw[:, valid]
+
+    return eigenvalues, w_raw, v
+
+
 def run_dense_small_signal_stability(problem: RmsProblemTemplate,
                                      x: Vec,
                                      dx: Vec,
@@ -296,6 +378,7 @@ def run_dense_small_signal_stability(problem: RmsProblemTemplate,
 
     current_balance = isinstance(problem, RmsProblemPhasor)
     use_pencil = current_balance or bool(problem.get_diff_var_number())
+    E_for_pf: Union[np.ndarray, sp.spmatrix, None] = None
     if not use_pencil:
         # Scipy returns w such that w^TA = lambda w^H. We must conjugate it to W^TA = lambda W^T.
         A_bal, A_orig = compute_state_matrix(problem=problem, x=x, dx=dx)
@@ -303,13 +386,38 @@ def run_dense_small_signal_stability(problem: RmsProblemTemplate,
         eig_results = list(la.eig(A_bal, left=True, right=True))
     else:
         E_raw, A_raw = problem.get_small_signal_matrices(x, dx)
-        E_matrix = E_raw.toarray() if sp.issparse(E_raw) else np.asarray(E_raw, dtype=float)
-        A_dense = A_raw.toarray() if sp.issparse(A_raw) else np.asarray(A_raw, dtype=float)
-        if not current_balance:
-            A_dense += np.eye(A_dense.shape[0]) * 1e-7
-        A_orig = A_dense.copy()
-        # Convert to dense for eig
-        eig_results = list(la.eig(A_dense, -E_matrix, left=True, right=True))
+        n_total = A_raw.shape[0]
+        reduced_result = None
+        if n_total >= 150:
+            E_csc = E_raw.tocsc() if sp.issparse(E_raw) else sp.csc_matrix(np.asarray(E_raw, dtype=float))
+            A_csc = A_raw.tocsc() if sp.issparse(A_raw) else sp.csc_matrix(np.asarray(A_raw, dtype=float))
+            if not current_balance:
+                A_csc = (A_csc + sp.eye(n_total, format="csc") * 1e-7).tocsc()
+            n_diff_rows = int(np.count_nonzero(np.diff(E_csc.tocsr().indptr)))
+            if 0 < n_diff_rows < int(0.75 * n_total):
+                t_red = time.perf_counter()
+                reduced_result = _solve_reduced_pencil_eigenproblem(A_csc=A_csc, E_raw_csc=E_csc)
+                if reduced_result is not None:
+                    print(
+                        f"[RMS Pencil] Exact low-rank reduction {n_total} -> {n_diff_rows} "
+                        f"solved in {time.perf_counter() - t_red:.2f}s ({len(reduced_result[0])} finite modes)"
+                    )
+                else:
+                    print(f"[RMS Pencil] Reduced LU failed for N={n_total}, r={n_diff_rows}; falling back to dense QZ")
+
+        if reduced_result is not None:
+            eig_results = list(reduced_result)
+            E_for_pf = E_raw if sp.issparse(E_raw) else sp.csc_matrix(np.asarray(E_raw, dtype=float))
+            A_orig = np.empty(0)
+        else:
+            E_matrix = E_raw.toarray() if sp.issparse(E_raw) else np.asarray(E_raw, dtype=float)
+            A_dense = A_raw.toarray() if sp.issparse(A_raw) else np.asarray(A_raw, dtype=float)
+            if not current_balance:
+                A_dense += np.eye(A_dense.shape[0]) * 1e-7
+            A_orig = A_dense.copy()
+            E_for_pf = E_matrix
+            # Convert to dense for eig
+            eig_results = list(la.eig(A_dense, -E_matrix, left=True, right=True))
 
     eigenvalues = eig_results[0]
     w_raw = eig_results[1]
@@ -327,7 +435,7 @@ def run_dense_small_signal_stability(problem: RmsProblemTemplate,
     if not use_pencil:
         participation_factors = compute_participation_factors(v=v, w=w)
     else:
-        participation_factors = compute_participation_factors_generalized(v=v, w=w, E=E_matrix)
+        participation_factors = compute_participation_factors_generalized(v=v, w=w, E=E_for_pf)
 
     eig_no_conjugates = select_eigs_without_conjugates(eigenvalues)
     damping_ratios, conjugate_freq = compute_damping_ratios_and_frequencies(eigenvalues, eig_no_conjugates)

@@ -368,9 +368,13 @@ def save_results(results: dict, grid, grid_filename: str, elapsed: float) -> Non
         for var in var_list:
             var_to_device[var.uid] = dev_name
 
+    all_vars = list(problem.state_and_algebraic_vars)
     state_var_names = [
         str(v.name) if hasattr(v, "name") else f"state_{i}"
-        for i, v in enumerate(problem.state_and_algebraic_vars)
+        for i, v in enumerate(all_vars)
+    ]
+    state_var_devices = [
+        var_to_device.get(v.uid, "") for v in all_vars
     ]
 
     critical_modes = []
@@ -379,21 +383,6 @@ def save_results(results: dict, grid, grid_filename: str, elapsed: float) -> Non
         if abs(im) <= 0.1:
             continue
         damping = float(_damping(re, im))
-
-        participation = []
-        if pf_matrix is not None:
-            pf_col = pf_matrix[:, i] if pf_matrix.ndim == 2 else pf_matrix
-            for j, var_name in enumerate(state_var_names):
-                if j < len(pf_col):
-                    v = problem.state_and_algebraic_vars[j]
-                    participation.append({
-                        "variable": str(var_name),
-                        "device": var_to_device.get(v.uid, ""),
-                        "value": float(pf_col[j]),
-                    })
-
-        top_participation = sorted(participation, key=lambda x: abs(x["value"]), reverse=True)[:5]
-
         critical_modes.append(
             {
                 "mode": i,
@@ -402,10 +391,32 @@ def save_results(results: dict, grid, grid_filename: str, elapsed: float) -> Non
                 "damping": damping,
                 "freq_hz": float(_freq_hz(im)),
                 "critical": bool(abs(damping) < 0.05),
-                "participation_factors": top_participation,
+                "participation_factors": [],
             }
         )
     critical_modes.sort(key=lambda m: m["damping"])
+    critical_modes = critical_modes[:10]
+
+    if pf_matrix is not None:
+        n_vars = len(state_var_names)
+        for cm in critical_modes:
+            i = cm["mode"]
+            pf_col = pf_matrix[:, i] if pf_matrix.ndim == 2 else pf_matrix
+            limit = min(n_vars, len(pf_col))
+            if limit <= 0:
+                continue
+            abs_col = np.abs(pf_col[:limit])
+            top_k = min(5, limit)
+            top_idx = np.argpartition(abs_col, -top_k)[-top_k:]
+            top_idx = top_idx[np.argsort(abs_col[top_idx])[::-1]]
+            cm["participation_factors"] = [
+                {
+                    "variable": state_var_names[int(j)],
+                    "device": state_var_devices[int(j)],
+                    "value": float(pf_col[int(j)]),
+                }
+                for j in top_idx
+            ]
 
     bus_voltages = []
     voltages = pf_results.voltage

@@ -26,6 +26,7 @@ from .compss_runner import (
     read_remote_partial_contingency,
     submit_compss_job,
     submit_sbatch_job,
+    submit_slurm_array_batch,
 )
 
 __all__ = [
@@ -42,6 +43,7 @@ __all__ = [
     "RemoteJob",
     "submit_compss_job",
     "submit_sbatch_job",
+    "submit_slurm_array_batch",
     "poll_compss_job",
     "cancel_compss_job",
     "generate_gos_xml",

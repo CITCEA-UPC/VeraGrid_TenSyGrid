@@ -155,19 +155,6 @@ def evaluate_single_contingency(
             damping = _damping(re_, im_)
             if worst_damping is None or damping < worst_damping:
                 worst_damping = damping
-
-            participation = []
-            if pf_matrix is not None and pf_matrix.ndim == 2 and i < pf_matrix.shape[1]:
-                pf_col = pf_matrix[:, i]
-                for j, var_name in enumerate(state_var_names):
-                    if j < len(pf_col):
-                        v = state_vars[j]
-                        participation.append({
-                            "variable": str(var_name),
-                            "device": var_to_device.get(getattr(v, "uid", None), ""),
-                            "value": float(pf_col[j]),
-                        })
-            top_participation = sorted(participation, key=lambda x: abs(x["value"]), reverse=True)[:5]
             critical_modes.append({
                 "mode": i,
                 "re": re_,
@@ -175,9 +162,37 @@ def evaluate_single_contingency(
                 "damping": damping,
                 "freq_hz": _freq_hz(im_),
                 "critical": bool(abs(damping) < 0.05),
-                "participation_factors": top_participation,
+                "participation_factors": [],
             })
         critical_modes.sort(key=lambda m: m["damping"])
+        critical_modes = critical_modes[:10]
+
+        if pf_matrix is not None and pf_matrix.ndim == 2:
+            state_var_devices = [
+                var_to_device.get(getattr(v, "uid", None), "")
+                for v in state_vars
+            ]
+            n_vars = len(state_var_names)
+            for cm in critical_modes:
+                i = cm["mode"]
+                if i >= pf_matrix.shape[1]:
+                    continue
+                pf_col = pf_matrix[:, i]
+                limit = min(n_vars, len(pf_col))
+                if limit <= 0:
+                    continue
+                abs_col = np.abs(pf_col[:limit])
+                top_k = min(5, limit)
+                top_idx = np.argpartition(abs_col, -top_k)[-top_k:]
+                top_idx = top_idx[np.argsort(abs_col[top_idx])[::-1]]
+                cm["participation_factors"] = [
+                    {
+                        "variable": state_var_names[int(j)],
+                        "device": state_var_devices[int(j)],
+                        "value": float(pf_col[int(j)]),
+                    }
+                    for j in top_idx
+                ]
 
         elapsed = round(time.perf_counter() - t0, 3)
 
@@ -242,7 +257,9 @@ def evaluate_single_contingency(
             "error": None,
         }
     except Exception as exc:
-        return {
+        err_summary = {
+            "grid_name": grid_filename,
+            "study": study_type,
             "contingency_type": contingency_type,
             "element_id": element_id,
             "element_name": element_name,
@@ -252,6 +269,30 @@ def evaluate_single_contingency(
             "worst_damping": None,
             "n_eigenvalues": 0,
             "elapsed_seconds": round(time.perf_counter() - t0, 3),
+            "worker": worker,
+            "has_detail": False,
+            "error": str(exc),
+        }
+        if partial_dir_str:
+            try:
+                pdir = Path(partial_dir_str)
+                pdir.mkdir(parents=True, exist_ok=True)
+                tmp = pdir / f"{element_id}.json.tmp"
+                dst = pdir / f"{element_id}.json"
+                tmp.write_text(json.dumps(err_summary), encoding="utf-8")
+                tmp.replace(dst)
+            except Exception:
+                pass
+        return {
+            "contingency_type": contingency_type,
+            "element_id": element_id,
+            "element_name": element_name,
+            "status": "ERROR",
+            "stable": False,
+            "margin": None,
+            "worst_damping": None,
+            "n_eigenvalues": 0,
+            "elapsed_seconds": err_summary["elapsed_seconds"],
             "worker": worker,
             "has_detail": False,
             "error": str(exc),
@@ -417,20 +458,32 @@ def main() -> None:
     completed: list[dict[str, Any]] = []
 
     # Resume support: if partial/<element_id>.json already exists in prog_dir (same grid & study),
-    # preload those completed results and skip them so stopped scans continue where they left off!
-    already_done_ids: set[str] = set()
-    for pfile in sorted(partial_dir.glob("*.json")):
+    def _load_partial_summary(pfile: Path) -> dict[str, Any] | None:
         try:
             d = json.loads(pfile.read_text(encoding="utf-8"))
             if d.get("grid_name") != args.grid or d.get("study") != args.study:
-                continue
+                return None
             eid = d.get("element_id")
-            if not eid or eid in already_done_ids:
-                continue
-            already_done_ids.add(eid)
+            if not eid:
+                return None
+            if d.get("status") == "ERROR":
+                return {
+                    "contingency_type": d.get("contingency_type", ""),
+                    "element_id": eid,
+                    "element_name": d.get("element_name", eid),
+                    "status": "ERROR",
+                    "stable": False,
+                    "margin": None,
+                    "worst_damping": None,
+                    "n_eigenvalues": 0,
+                    "elapsed_seconds": d.get("elapsed_seconds"),
+                    "worker": d.get("worker", "cached"),
+                    "has_detail": False,
+                    "error": d.get("error", "Unknown error"),
+                }
             cm = d.get("critical_modes") or []
             worst_damping = min((m["damping"] for m in cm if "damping" in m), default=None)
-            completed.append({
+            return {
                 "contingency_type": d.get("contingency_type", ""),
                 "element_id": eid,
                 "element_name": d.get("element_name", eid),
@@ -443,45 +496,49 @@ def main() -> None:
                 "worker": d.get("worker", "cached"),
                 "has_detail": True,
                 "error": None,
-            })
+            }
         except Exception:
-            continue
-    if already_done_ids:
-        pending = [it for it in pending if it["element_id"] not in already_done_ids]
+            return None
 
-    # Publish initial full queue immediately (second 0)
-    _write_progress(
-        progress_file,
-        grid_name=args.grid,
-        study=args.study,
-        total=total,
-        completed=completed,
-        running_items=[],
-        pending_items=pending,
-        priority_ids=_read_priority_list(priority_file),
-        t_start=t_start,
-    )
+    # Resume support: preload completed (non-ERROR) partial/<element_id>.json files
+    # so paused scans continue without recomputing completed cases.
+    completed_by_id: dict[str, dict[str, Any]] = {}
+    for pfile in sorted(partial_dir.glob("*.json")):
+        rec = _load_partial_summary(pfile)
+        if rec and rec["status"] != "ERROR" and rec["element_id"] not in completed_by_id:
+            completed_by_id[rec["element_id"]] = rec
+        elif rec and rec["status"] == "ERROR":
+            try:
+                pfile.unlink(missing_ok=True)
+            except Exception:
+                pass
+    if completed_by_id:
+        pending = [it for it in pending if it["element_id"] not in completed_by_id]
 
-    while pending:
-        priority_ids = _read_priority_list(priority_file)
-        batch_items: list[dict[str, str]] = []
-        while pending and len(batch_items) < wave_size:
-            batch_items.append(_pop_next_item(pending, priority_ids))
-
-        _write_progress(
+    def _publish(running_items: list[dict[str, str]]) -> dict[str, Any]:
+        done_list = list(completed_by_id.values())
+        return _write_progress(
             progress_file,
             grid_name=args.grid,
             study=args.study,
             total=total,
-            completed=completed,
-            running_items=batch_items,
+            completed=done_list,
+            running_items=running_items,
             pending_items=pending,
-            priority_ids=priority_ids,
+            priority_ids=_read_priority_list(priority_file),
             t_start=t_start,
         )
 
-        futures = [
-            evaluate_single_contingency(
+    # Publish initial full queue immediately (second 0)
+    _publish([])
+
+    if not is_compss_active():
+        # Local sequential execution (respects live priority.json on every item)
+        while pending:
+            priority_ids = _read_priority_list(priority_file)
+            it = _pop_next_item(pending, priority_ids)
+            _publish([it])
+            res = evaluate_single_contingency(
                 args.grid,
                 it["contingency_type"],
                 it["element_id"],
@@ -489,38 +546,57 @@ def main() -> None:
                 args.study,
                 str(partial_dir),
             )
-            for it in batch_items
-        ]
-        for fut in futures:
-            res = compss_wait_on(fut)
-            completed.append(res)
-            remaining_running = [
-                it for it in batch_items
-                if not any(c["element_id"] == it["element_id"] for c in completed)
-            ]
-            _write_progress(
-                progress_file,
-                grid_name=args.grid,
-                study=args.study,
-                total=total,
-                completed=completed,
-                running_items=remaining_running,
-                pending_items=pending,
-                priority_ids=_read_priority_list(priority_file),
-                t_start=t_start,
-            )
+            completed_by_id[res["element_id"]] = res
+            _publish([])
+    else:
+        # True continuous sliding window: as soon as ANY worker finishes ANY task
+        # and atomically writes partial/<eid>.json, we immediately collect its future
+        # and dispatch the next pending/prioritized contingency (zero wave barrier!).
+        in_flight: dict[str, tuple[dict[str, str], Any]] = {}
+        while pending or in_flight:
+            dispatched = False
+            priority_ids = _read_priority_list(priority_file)
+            while pending and len(in_flight) < wave_size:
+                it = _pop_next_item(pending, priority_ids)
+                eid = it["element_id"]
+                # Remove any stale partial file for this eid before dispatching
+                try:
+                    (partial_dir / f"{eid}.json").unlink(missing_ok=True)
+                except Exception:
+                    pass
+                fut = evaluate_single_contingency(
+                    args.grid,
+                    it["contingency_type"],
+                    eid,
+                    it["element_name"],
+                    args.study,
+                    str(partial_dir),
+                )
+                in_flight[eid] = (it, fut)
+                dispatched = True
 
-    final_payload = _write_progress(
-        progress_file,
-        grid_name=args.grid,
-        study=args.study,
-        total=total,
-        completed=completed,
-        running_items=[],
-        pending_items=[],
-        priority_ids=[],
-        t_start=t_start,
-    )
+            if dispatched:
+                _publish([pair[0] for pair in in_flight.values()])
+
+            if not in_flight:
+                break
+
+            # Poll partial/*.json for any completed task in in_flight
+            finished_eids: list[str] = []
+            for eid in list(in_flight.keys()):
+                if (partial_dir / f"{eid}.json").exists():
+                    finished_eids.append(eid)
+
+            if finished_eids:
+                for eid in finished_eids:
+                    _, fut = in_flight.pop(eid)
+                    res = compss_wait_on(fut)
+                    completed_by_id[res["element_id"]] = res
+                _publish([pair[0] for pair in in_flight.values()])
+            else:
+                time.sleep(0.5)
+
+    final_payload = _publish([])
 
     text = json.dumps(final_payload)
     if args.output_json:
