@@ -300,6 +300,17 @@ def poll_compss_job(
         if sa_line and "|" in sa_line:
             st_raw, ec_raw = sa_line.split("|", 1)
             slurm_state = st_raw.strip().split()[0].upper()
+            if slurm_state in ("PENDING", "RUNNING", "COMPLETING", "CONFIGURING", "STAGE_OUT"):
+                return {
+                    "status": "running",
+                    "slurm_state": slurm_state,
+                    "job_id": job.job_id,
+                    "elapsed": "",
+                    "nodes": str(job.num_nodes),
+                    "reason": "",
+                    "grid": job.grid_filename,
+                    "info": job.label,
+                }
             try:
                 exit_code = int(ec_raw.strip().split(":")[0])
             except ValueError:
