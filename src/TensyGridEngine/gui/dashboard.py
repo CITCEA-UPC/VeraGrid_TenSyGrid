@@ -135,6 +135,7 @@ class ClusterConfigPayload(BaseModel):
     ram_per_core_gb: int = 3
     ram_gb: int = 12
     exec_time_min: int = 30
+    notify_email: str = ""
     selected_nodes: list[str] = []
 
 
@@ -697,6 +698,7 @@ async def _start_single_run(request: RunRequest) -> dict:
                 exec_time_min=cfg.exec_time_min,
                 selected_nodes=cfg.selected_nodes,
                 auto_scale_cores=True,
+                notify_email=cfg.notify_email,
             )
             _running_remote_job = job
             return {
@@ -815,6 +817,7 @@ async def run_all_modes(request: RunBatchModesRequest):
                 exec_time_min=cfg.exec_time_min,
                 selected_nodes=cfg.selected_nodes,
                 auto_scale_cores=True,
+                notify_email=cfg.notify_email,
             )
             submitted.append({"study": st, "job_id": job.job_id, **meta})
             # Track the first submitted job in the live status bar if nothing is currently tracked
@@ -1064,6 +1067,7 @@ async def run_contingency(request: ContingencyRequest):
                 result_json_name="contingency_result.json",
                 selected_nodes=cfg.selected_nodes[:1] if cfg.selected_nodes else [],
                 auto_scale_cores=True,
+                notify_email=cfg.notify_email,
             )
             _contingency_remote_job = job
             return {
@@ -1233,6 +1237,7 @@ async def run_contingency_batch(request: BatchContingencyRequest):
                 exec_time_min=cfg.exec_time_min,
                 result_json_name="batch_n1_result.json",
                 selected_nodes=cfg.selected_nodes,
+                notify_email=cfg.notify_email,
             )
             _batch_remote_job = job
             _last_batch_remote_job = job

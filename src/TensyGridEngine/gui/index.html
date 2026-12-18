@@ -1034,19 +1034,19 @@
           <div class="cluster-grid">
             <div class="cluster-field">
               <label for="cluster-host">Cluster (SSH Host)</label>
-              <input id="cluster-host" type="text" value="iocex.upc.edu" onchange="saveClusterConfig()">
+              <input id="cluster-host" type="text" value="iocex.upc.edu" oninput="saveClusterConfig()" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field" style="max-width:110px">
               <label for="cluster-port">SSH Port</label>
-              <input id="cluster-port" type="number" value="1022" min="1" max="65535" onchange="saveClusterConfig()">
+              <input id="cluster-port" type="number" value="1022" min="1" max="65535" oninput="saveClusterConfig()" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field">
               <label for="cluster-user">Cluster Username</label>
-              <input id="cluster-user" type="text" placeholder="first.last" onchange="saveClusterConfig()">
+              <input id="cluster-user" type="text" placeholder="first.last" autocomplete="username" oninput="saveClusterConfig()" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field">
               <label for="cluster-partition">Slurm Partition</label>
-              <input id="cluster-partition" type="text" value="all" onchange="saveClusterConfig()">
+              <input id="cluster-partition" type="text" value="all" oninput="saveClusterConfig()" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field">
               <label for="cluster-max-machines">Max Machines</label>
@@ -1067,6 +1067,10 @@
             <div class="cluster-field">
               <label for="cluster-time">Max Time (min)</label>
               <input id="cluster-time" type="number" value="30" min="2" max="1440" onchange="saveClusterConfig()">
+            </div>
+            <div class="cluster-field">
+              <label for="cluster-email">Notify Email (Slurm)</label>
+              <input id="cluster-email" type="email" placeholder="user@upc.edu (optional)" autocomplete="email" oninput="saveClusterConfig()" onchange="saveClusterConfig()">
             </div>
           </div>
 
@@ -1112,9 +1116,9 @@
               <option value="RMS">RMS small-signal</option>
               <option value="EMT">EMT Floquet</option>
               <option value="EMT_FAST">EMT Floquet (fast · matrix-free Arnoldi)</option>
+              <option value="ALL">All modes (RMS + EMT + EMT_FAST)</option>
             </select>
             <button id="run-btn" class="btn btn-primary" onclick="runSimulation()">Run Analysis</button>
-            <button id="run-all-btn" class="btn btn-secondary" onclick="runAllModes()" title="Queue/Run RMS, EMT Floquet, and EMT_FAST for this grid">Run All Modes</button>
             <button id="cancel-btn" class="btn btn-danger" onclick="cancelSimulation()"
               style="display:none">Stop</button>
           </div>
@@ -1130,15 +1134,6 @@
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-title">Precomputed Results</div>
-        <div id="results-list" class="results-list">
-          <div class="empty-state">
-            <div class="empty-state-text">Loading results...</div>
-          </div>
-        </div>
-      </div>
-
       <div id="cluster-runs-card" class="card" style="display:none">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
           <div class="card-title" style="margin-bottom:0">Cluster Runs &amp; Pending Results <span style="font-size:11px;font-weight:400;color:var(--muted);margin-left:6px">~/tensygrid_compss/runs</span></div>
@@ -1147,6 +1142,15 @@
         <div id="cluster-runs-list" class="results-list">
           <div class="empty-state">
             <div class="empty-state-text">Connect to the cluster to inspect remote runs.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Precomputed Results</div>
+        <div id="results-list" class="results-list">
+          <div class="empty-state">
+            <div class="empty-state-text">Loading results...</div>
           </div>
         </div>
       </div>
@@ -1667,13 +1671,26 @@
       const studySelect = document.getElementById('study-select');
       const studyType = studySelect ? studySelect.value : 'RMS';
       if (!gridFilename) {
-        alert('Please select a grid first');
+        showToast('Please select a grid first', 'warn');
         return;
+      }
+      if (studyType === 'ALL') {
+        return runAllModes();
       }
 
       const btn = document.getElementById('run-btn');
       const cancelBtn = document.getElementById('cancel-btn');
       const statusEl = document.getElementById('sim-status');
+      const wasIdle = !statusEl.classList.contains('running');
+      const origBtnText = btn.textContent;
+
+      btn.disabled = true;
+      btn.textContent = 'Submitting…';
+      if (wasIdle) {
+        statusEl.className = 'status-indicator running';
+        statusEl.innerHTML = `<span class="spinner"></span><span>Submitting ${studyLabel(studyType)} (${currentExecutionMode === 'cluster' ? 'syncing &amp; queuing on cluster' : 'starting locally'})...</span>`;
+      }
+      showToast(`Submitting ${studyLabel(studyType)} for ${gridFilename}…`, 'info', 2200);
 
       try {
         const execCfg = getExecutionPayload();
@@ -1697,7 +1714,7 @@
         const startInfo = await res.json();
         if (startInfo.status === 'queued') {
           updateQueueBanner(startInfo.queue || []);
-          showToast(`Queued ${studyLabel(studyType)} for ${gridFilename} (#${startInfo.queue_length})`, 'info');
+          showToast(`Queued ${studyLabel(studyType)} for ${gridFilename} (#${startInfo.queue_length})`, 'success');
           return;
         }
 
@@ -1717,7 +1734,14 @@
 
         pollStatus();
       } catch (e) {
+        if (wasIdle) {
+          statusEl.className = 'status-indicator failed';
+          statusEl.innerHTML = '<span>Failed: ' + e.message + '</span>';
+        }
         showToast(e.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origBtnText;
       }
     }
 
@@ -1727,8 +1751,20 @@
         showToast('Please select a grid first', 'warn');
         return;
       }
+      const btn = document.getElementById('run-btn');
       const cancelBtn = document.getElementById('cancel-btn');
       const statusEl = document.getElementById('sim-status');
+      const wasIdle = !statusEl.classList.contains('running');
+      const origBtnText = btn.textContent;
+
+      btn.disabled = true;
+      btn.textContent = 'Submitting 3…';
+      if (wasIdle) {
+        statusEl.className = 'status-indicator running';
+        statusEl.innerHTML = `<span class="spinner"></span><span>Submitting RMS, EMT &amp; EMT_FAST (${currentExecutionMode === 'cluster' ? 'syncing &amp; queuing on Slurm' : 'starting queue locally'})...</span>`;
+      }
+      showToast(`Submitting all 3 modes for ${gridFilename}…`, 'info', 2500);
+
       try {
         const execCfg = getExecutionPayload();
         if (execCfg.execution_mode === 'cluster' && !execCfg.cluster.username) {
@@ -1765,7 +1801,14 @@
         }
         pollStatus();
       } catch (e) {
+        if (wasIdle) {
+          statusEl.className = 'status-indicator failed';
+          statusEl.innerHTML = '<span>Failed: ' + e.message + '</span>';
+        }
         showToast(e.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origBtnText;
       }
     }
 
@@ -2922,7 +2965,6 @@
 
     loadGrids();
     loadResults();
-    initClusterConfig();
 
     // ---------------- Cluster / COMPSs Config & localStorage ----------------
     const CLUSTER_STORAGE_KEY = 'tensygrid_cluster_config_v4';
@@ -2935,6 +2977,7 @@
     let currentBatchFilter = 'all';
     let inspectedElementId = null;
     let clusterPanelCollapsed = false;
+    let userClearedSelection = false;
 
     function showToast(message, type = 'info', durationMs = 3200) {
       const container = document.getElementById('toast-container');
@@ -3028,14 +3071,14 @@
     }
 
     function recalcClusterRam() {
-      const cores = Math.max(1, Math.min(30, parseInt(document.getElementById('cluster-cores').value, 10) || 4));
+      const cores = Math.max(1, Math.min(128, parseInt(document.getElementById('cluster-cores').value, 10) || 4));
       const ramPerCore = Math.max(1, parseInt(document.getElementById('cluster-ram-per-core').value, 10) || 3);
       document.getElementById('cluster-ram').value = cores * ramPerCore;
       saveClusterConfig();
     }
 
     function getClusterConfig() {
-      const cores = Math.max(1, Math.min(30, parseInt(document.getElementById('cluster-cores').value, 10) || 4));
+      const cores = Math.max(1, Math.min(128, parseInt(document.getElementById('cluster-cores').value, 10) || 4));
       const ramPerCore = Math.max(1, parseInt(document.getElementById('cluster-ram-per-core').value, 10) || 3);
       const ramGb = Math.max(2, parseInt(document.getElementById('cluster-ram').value, 10) || (cores * ramPerCore));
       return {
@@ -3048,6 +3091,7 @@
         ram_per_core_gb: ramPerCore,
         ram_gb: ramGb,
         exec_time_min: Math.max(2, parseInt(document.getElementById('cluster-time').value, 10) || 30),
+        notify_email: (document.getElementById('cluster-email')?.value || '').trim(),
         selected_nodes: Array.from(selectedClusterNodes),
       };
     }
@@ -3061,6 +3105,9 @@
 
     function saveClusterConfig() {
       updateHeaderEnvPill();
+      if (lastClusterNodesData) {
+        renderClusterNodes(lastClusterNodesData, true);
+      }
       const data = {
         execution_mode: currentExecutionMode,
         ...getClusterConfig(),
@@ -3078,9 +3125,13 @@
       document.getElementById('mode-cluster-btn').classList.toggle('active', currentExecutionMode === 'cluster');
       if (currentExecutionMode === 'cluster') {
         toggleClusterPanelCollapse(false);
+        const runsCard = document.getElementById('cluster-runs-card');
+        if (runsCard && lastClusterNodesData) runsCard.style.display = 'block';
       } else {
         stopClusterAutoRefresh();
         toggleClusterPanelCollapse(true);
+        const runsCard = document.getElementById('cluster-runs-card');
+        if (runsCard) runsCard.style.display = 'none';
       }
       updateHeaderEnvPill();
       saveClusterConfig();
@@ -3088,7 +3139,27 @@
 
     function initClusterConfig() {
       try {
-        const raw = localStorage.getItem(CLUSTER_STORAGE_KEY);
+        let raw = localStorage.getItem(CLUSTER_STORAGE_KEY);
+        // Migrate username/host/port from any previous storage key so user never loses login info
+        if (!raw) {
+          for (const legacyKey of ['tensygrid_cluster_config_v3', 'tensygrid_cluster_config_v2', 'tensygrid_cluster_config_v1']) {
+            const legacyRaw = localStorage.getItem(legacyKey);
+            if (legacyRaw) {
+              try {
+                const legacy = JSON.parse(legacyRaw);
+                const migrated = {
+                  execution_mode: legacy.execution_mode || 'local',
+                  host: legacy.host || 'iocex.upc.edu',
+                  port: legacy.port || 1022,
+                  username: legacy.username || '',
+                };
+                localStorage.setItem(CLUSTER_STORAGE_KEY, JSON.stringify(migrated));
+                raw = JSON.stringify(migrated);
+                break;
+              } catch (_) {}
+            }
+          }
+        }
         if (raw) {
           const saved = JSON.parse(raw);
           if (saved.host) document.getElementById('cluster-host').value = saved.host;
@@ -3101,6 +3172,7 @@
           if (saved.ram_gb) document.getElementById('cluster-ram').value = saved.ram_gb;
           else recalcClusterRam();
           if (saved.exec_time_min) document.getElementById('cluster-time').value = saved.exec_time_min;
+          if (saved.notify_email && document.getElementById('cluster-email')) document.getElementById('cluster-email').value = saved.notify_email;
           if (saved.execution_mode === 'cluster') {
             setExecutionMode('cluster');
             if (saved.username) {
@@ -3111,7 +3183,9 @@
       } catch (e) {
         console.warn('Could not load saved cluster config:', e);
       }
+      updateHeaderEnvPill();
     }
+    initClusterConfig();
 
     async function connectAndInspectCluster() {
       saveClusterConfig();
@@ -3180,6 +3254,7 @@
     }
 
     function renderClusterNodes(data, keepSelection = false) {
+      const isFirstLoad = lastClusterNodesData === null;
       lastClusterNodesData = data;
       const nodes = data.nodes || [];
       const excludedSet = new Set(data.excluded_nodes || []);
@@ -3192,21 +3267,9 @@
       }
 
       if (!keepSelection) {
-        // Keep only previously selected nodes that are still available and not excluded;
-        // if none, auto-pick up to max_machines preferring homogeneous dops-b* nodes first.
+        // Keep only previously selected nodes that are still available and not excluded.
+        // Do not auto-pin any node by default; let Slurm schedule freely unless the user clicks nodes.
         selectedClusterNodes = new Set(Array.from(selectedClusterNodes).filter(n => availSet.has(n)));
-        if (selectedClusterNodes.size === 0) {
-          const maxM = Math.max(1, parseInt(document.getElementById('cluster-max-machines').value, 10) || 5);
-          const eligible = nodes.filter(n => n.available && !excludedSet.has(n.name));
-          const preferred = eligible.filter(n => n.fits_request);
-          const pool = (preferred.length > 0 ? preferred : eligible).sort((a, b) => {
-            const aB = a.name.startsWith('dops-b') ? 0 : 1;
-            const bB = b.name.startsWith('dops-b') ? 0 : 1;
-            if (aB !== bB) return aB - bB;
-            return a.name.localeCompare(b.name);
-          });
-          pool.slice(0, maxM).forEach(n => selectedClusterNodes.add(n.name));
-        }
       }
 
       const container = document.getElementById('cluster-nodes-container');
@@ -3216,10 +3279,21 @@
       const jobsInfo = document.getElementById('cluster-jobs-info');
 
       const s = data.summary || {};
+      const cfg = getClusterConfig();
+      const nCount = selectedClusterNodes.size > 0
+        ? selectedClusterNodes.size
+        : Math.min(cfg.max_machines, s.available_nodes || cfg.max_machines);
+      const totalCores = nCount * cfg.cores_per_node;
+      const totalRamGb = nCount * cfg.ram_gb;
+      const selTag = selectedClusterNodes.size === 1
+        ? ` (${Array.from(selectedClusterNodes)[0]})`
+        : (selectedClusterNodes.size === 0 ? ' (Slurm auto)' : '');
+      const submitBanner = `<div class="cluster-stat" style="border-color:var(--blue);background:rgba(0,123,255,0.08);color:#004085"><strong>Submit total${selTag}:</strong> ${nCount} node${nCount === 1 ? '' : 's'} × ${cfg.cores_per_node}c = <strong>${totalCores} cores</strong> · <strong>${totalRamGb} GB RAM</strong></div>`;
+
       container.style.display = 'block';
       summaryBar.innerHTML = `
+        ${submitBanner}
         <div class="cluster-stat"><strong>${s.available_nodes ?? 0}</strong> / ${s.total_nodes ?? 0} available</div>
-        <div class="cluster-stat" style="border-color:var(--blue);color:#004085"><strong>${selectedClusterNodes.size}</strong> selected</div>
         <div class="cluster-stat" style="border-color:#10b981"><strong>${s.matching_nodes ?? 0}</strong> matching (${s.requested_cores}c · ${Math.round((s.effective_ram_mb || 0) / 1024 * 10) / 10} GiB)</div>
         <div class="cluster-stat" style="border-color:#f97316;color:#9a3412"><strong>${s.alloc_nodes ?? 0}</strong> occupied</div>
         <div class="cluster-stat"><strong>${s.total_idle_cpus ?? 0}</strong> idle CPUs</div>
@@ -3275,8 +3349,28 @@
       }
     }
 
+    function syncResourcesToSelectedNodes() {
+      if (!lastClusterNodesData || selectedClusterNodes.size === 0) return;
+      const nodes = (lastClusterNodesData.nodes || []).filter(n => selectedClusterNodes.has(n.name));
+      if (nodes.length === 0) return;
+      const minCores = Math.max(1, Math.min(...nodes.map(n => n.cpus_idle || n.cpus_total || 4)));
+      const minMemMb = Math.min(...nodes.map(n => n.memory_mb || 14336));
+      // Slurm already reserves OS memory in sinfo memory_mb; floor to whole GB for clean matching
+      const safeRamGb = Math.max(2, Math.floor(minMemMb / 1024));
+      const coresEl = document.getElementById('cluster-cores');
+      const ramEl = document.getElementById('cluster-ram');
+      const rpcEl = document.getElementById('cluster-ram-per-core');
+      if (coresEl) {
+        coresEl.max = String(Math.max(128, minCores));
+        coresEl.value = minCores;
+      }
+      if (ramEl) ramEl.value = safeRamGb;
+      if (rpcEl) rpcEl.value = Math.max(1, Math.floor(safeRamGb / minCores));
+    }
+
     function toggleClusterNode(name) {
       if (!lastClusterNodesData) return;
+      userClearedSelection = false;
       if (selectedClusterNodes.has(name)) {
         selectedClusterNodes.delete(name);
       } else {
@@ -3284,6 +3378,9 @@
       }
       if (selectedClusterNodes.size > 0) {
         document.getElementById('cluster-max-machines').value = selectedClusterNodes.size;
+        syncResourcesToSelectedNodes();
+      } else {
+        userClearedSelection = true;
       }
       saveClusterConfig();
       renderClusterNodes(lastClusterNodesData, true);
@@ -3325,13 +3422,18 @@
           return;
         }
         list.innerHTML = runs.map(r => {
-          const isRunning = r.slurm_state === 'RUNNING' || r.slurm_state === 'PENDING';
-          const badgeColor = isRunning ? 'var(--blue)' : (r.slurm_state === 'COMPLETED' ? 'var(--green)' : 'var(--muted)');
+          const isRunning = r.slurm_state === 'RUNNING';
+          const isPending = r.slurm_state === 'PENDING';
+          const isActive = isRunning || isPending;
+          const badgeColor = isRunning
+            ? 'var(--blue)'
+            : (isPending ? '#d97706' : (r.slurm_state === 'COMPLETED' ? 'var(--green)' : (r.slurm_state === 'FAILED' ? 'var(--red)' : 'var(--muted)')));
+          const stateLabel = isRunning ? '● RUNNING' : (isPending ? '◷ PENDING' : r.slurm_state);
           const when = r.modified ? new Date(r.modified * 1000).toLocaleString() : '';
           const kindLabel = r.kind === 'contingency_batch' ? 'N-1 Scan' : (r.kind === 'contingency' ? 'Contingency' : 'Analysis');
           const dlBadge = r.already_downloaded ? '<span style="font-size:11px;color:var(--green);margin-left:6px">✓ Downloaded</span>' : (r.tensygrid_name || r.has_batch_json ? '<span style="font-size:11px;color:#d97706;margin-left:6px">Pending download</span>' : '');
           let actionBtns = '';
-          if (isRunning) {
+          if (isActive) {
             actionBtns += `<button class="btn btn-primary" style="padding:4px 10px;font-size:12px" onclick="resumeClusterRun('${r.run_id}')">Resume</button>`;
           } else if (r.tensygrid_name) {
             actionBtns += `<button class="btn btn-secondary" style="padding:4px 10px;font-size:12px" onclick="loadClusterRun('${r.run_id}')">${r.already_downloaded ? 'Open' : 'Download & Open'}</button>`;
@@ -3343,7 +3445,7 @@
             <div class="result-item" style="cursor:default">
               <div class="result-info">
                 <div class="result-name">
-                  <strong style="color:${badgeColor}">${r.slurm_state}</strong> · ${kindLabel} — ${r.grid_filename || r.run_id}
+                  <strong style="color:${badgeColor}">${stateLabel}</strong> · ${kindLabel} — ${r.grid_filename || r.run_id}
                   <span style="font-size:11px;color:var(--muted);margin-left:6px">[${r.study_type}${r.job_id ? ' · #' + r.job_id : ''}]</span>${dlBadge}
                 </div>
                 <div class="result-meta">${r.run_id} · ${when}</div>
@@ -3406,9 +3508,13 @@
           document.getElementById('cancel-batch-n1-btn').style.display = 'inline-flex';
           pollBatchContingencyStatus();
         } else {
-          document.getElementById('run-btn').disabled = true;
+          const statusEl = document.getElementById('sim-status');
           document.getElementById('cancel-btn').style.display = 'inline-flex';
+          statusEl.className = 'status-indicator running';
+          statusEl.innerHTML = `<span class="spinner"></span><span>Resumed Slurm Job #${data.job_id} (${data.study} — ${data.grid})...</span>`;
           document.getElementById('log-card').style.display = 'block';
+          document.getElementById('log-output').textContent = `Resumed tracking Slurm Job #${data.job_id} (${data.study} — ${data.grid}). Fetching live logs...\n`;
+          startSimulationTimer();
           pollStatus();
         }
       } catch (e) {
@@ -3436,6 +3542,7 @@
 
     function autoSelectClusterNodes() {
       if (!lastClusterNodesData) return;
+      userClearedSelection = false;
       selectedClusterNodes.clear();
       const maxM = Math.max(1, parseInt(document.getElementById('cluster-max-machines').value, 10) || 5);
       const excludedSet = new Set(lastClusterNodesData.excluded_nodes || []);
@@ -3448,16 +3555,19 @@
         return a.name.localeCompare(b.name);
       });
       pool.slice(0, maxM).forEach(n => selectedClusterNodes.add(n.name));
+      syncResourcesToSelectedNodes();
       saveClusterConfig();
       renderClusterNodes(lastClusterNodesData, true);
     }
 
     function selectAllAvailableNodes() {
       if (!lastClusterNodesData) return;
+      userClearedSelection = false;
       selectedClusterNodes.clear();
       (lastClusterNodesData.nodes || []).filter(n => n.available).forEach(n => selectedClusterNodes.add(n.name));
       if (selectedClusterNodes.size > 0) {
         document.getElementById('cluster-max-machines').value = selectedClusterNodes.size;
+        syncResourcesToSelectedNodes();
       }
       saveClusterConfig();
       renderClusterNodes(lastClusterNodesData, true);
@@ -3465,6 +3575,7 @@
 
     function clearSelectedNodes() {
       if (!lastClusterNodesData) return;
+      userClearedSelection = true;
       selectedClusterNodes.clear();
       saveClusterConfig();
       renderClusterNodes(lastClusterNodesData, true);
@@ -3903,15 +4014,16 @@
         const contStatus = await contRes.json();
 
         if (simStatus.status === 'running') {
-          const btn = document.getElementById('run-btn');
           const cancelBtn = document.getElementById('cancel-btn');
           const statusEl = document.getElementById('sim-status');
-          btn.disabled = true;
           cancelBtn.style.display = 'inline-flex';
           statusEl.className = 'status-indicator running';
-          statusEl.innerHTML = `<span class="spinner"></span><span>Running — ${simStatus.grid || ''}</span>`;
+          const lbl = simStatus.mode === 'cluster'
+            ? `Slurm Job #${simStatus.job_id || ''} (${simStatus.study || ''}) — ${simStatus.slurm_state || 'RUNNING'}`
+            : `Running ${simStatus.study || ''} — ${simStatus.grid || ''}`;
+          statusEl.innerHTML = `<span class="spinner"></span><span>${lbl}</span>`;
           document.getElementById('log-card').style.display = 'block';
-          document.getElementById('log-output').textContent = 'Analysis in progress (resumed after page reload)...\n';
+          document.getElementById('log-output').textContent = simStatus.live_log || `${lbl}...\n`;
           pollStatus();
         }
 

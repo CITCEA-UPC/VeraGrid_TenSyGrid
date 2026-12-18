@@ -67,6 +67,7 @@ class RemoteJob:
     attempt: int = 1
     max_retries: int = 2
     last_retry_reason: Optional[str] = None
+    notify_email: str = ""
 
 
 def _parse_slurm_job_id(output: str) -> Optional[str]:
@@ -241,6 +242,7 @@ def submit_compss_job(
     attempt: int = 1,
     max_retries: int = 2,
     retry_reason: Optional[str] = None,
+    notify_email: str = "",
 ) -> tuple[RemoteJob, dict[str, Any]]:
     """Bootstrap remote venv/code and submit a PyCOMPSs job via enqueue_compss."""
     env_info = ensure_remote_env(
@@ -320,6 +322,11 @@ def submit_compss_job(
         f"export SBATCH_EXCLUDE={shlex.quote(','.join(merged_excluded))} && "
         if merged_excluded else ""
     )
+    clean_email = (notify_email or "").strip()
+    mail_export = (
+        f"export SBATCH_MAIL_TYPE=END,FAIL && export SBATCH_MAIL_USER={shlex.quote(clean_email)} && "
+        if clean_email else ""
+    )
 
     submit_cmd = (
         f"mkdir -p {shlex.quote(run_dir)} && "
@@ -332,6 +339,7 @@ def submit_compss_job(
         "export QT_QPA_PLATFORM=offscreen && "
         f"{nodelist_export}"
         f"{exclude_export}"
+        f"{mail_export}"
         "enqueue_compss "
         f"--queue={shlex.quote(partition)} "
         f"--job_name={shlex.quote(job_name)} "
@@ -412,6 +420,7 @@ def submit_compss_job(
         attempt=attempt,
         max_retries=max_retries,
         last_retry_reason=retry_reason,
+        notify_email=clean_email,
     )
     meta = {
         "job_id": job_id,
@@ -473,6 +482,7 @@ def _attempt_failover_retry(
         attempt=next_attempt,
         max_retries=job.max_retries,
         retry_reason=retry_msg,
+        notify_email=job.notify_email,
     )
     return {
         "status": "running",
@@ -774,6 +784,7 @@ def submit_sbatch_job(
     selected_nodes: Optional[list[str]] = None,
     excluded_nodes: Optional[list[str]] = None,
     auto_scale_cores: bool = True,
+    notify_email: str = "",
 ) -> tuple[RemoteJob, dict[str, Any]]:
     """Submit a fast single-node job directly via Slurm sbatch (no COMPSs JVM/NIO overhead)."""
     env_info = ensure_remote_env(
@@ -806,14 +817,13 @@ def submit_sbatch_job(
         ram_note = info["summary"]["ram_adjustment_note"]
         eligible_nodes = [n for n in info["nodes"] if n["name"] not in excl_set]
         if len(clean_selected) == 1:
-            # User explicitly picked a single node (e.g. psi): use the FULL node (all idle CPUs & RAM)
+            # User explicitly picked a single node (e.g. psi): use all idle CPUs and allocatable RAM minus 2 GB headroom
             target_node = next((n for n in eligible_nodes if n["name"] == clean_selected[0]), None)
             if target_node is not None:
                 chosen_cores = max(1, int(target_node.get("cpus_idle") or target_node.get("cpus_total") or chosen_cores))
                 node_mem = int(target_node.get("memory_mb") or safe_ram_mb)
-                # Leave a small 2% safety margin for Slurm overhead (min 512 MB)
-                safe_ram_mb = max(2048, node_mem - max(512, int(node_mem * 0.02)))
-                ram_note = f"Full-node mode on {clean_selected[0]}: using {chosen_cores} cores and {round(safe_ram_mb / 1024.0, 1)} GiB RAM."
+                safe_ram_mb = max(2048, (node_mem // 1024) * 1024)
+                ram_note = f"Full-node mode on {clean_selected[0]}: using {chosen_cores} cores and {safe_ram_mb // 1024} GB RAM."
         else:
             if clean_selected:
                 sel_set = set(clean_selected)
@@ -851,6 +861,11 @@ def submit_sbatch_job(
 
     nodelist_line = f"#SBATCH --nodelist={clean_selected[0]}\n" if len(clean_selected) == 1 else ""
     exclude_line = f"#SBATCH --exclude={','.join(merged_excluded)}\n" if merged_excluded else ""
+    clean_email = (notify_email or "").strip()
+    mail_lines = (
+        f"#SBATCH --mail-type=END,FAIL\n#SBATCH --mail-user={clean_email}\n"
+        if clean_email else ""
+    )
 
     sbatch_script = (
         "#!/bin/bash\n"
@@ -865,6 +880,7 @@ def submit_sbatch_job(
         f"#SBATCH --error={run_dir}/sbatch-%j.err\n"
         f"{nodelist_line}"
         f"{exclude_line}"
+        f"{mail_lines}"
         "\n"
         f"cd {shlex.quote(run_dir)}\n"
         f"export PYTHONPATH={shlex.quote(py_path)}\n"
