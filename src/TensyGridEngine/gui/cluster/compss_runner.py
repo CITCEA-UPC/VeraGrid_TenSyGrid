@@ -60,7 +60,7 @@ class RemoteJob:
     project_root: Optional[Path] = None
     max_machines: int = 5
     ram_gb: int = 16
-    exec_time_min: int = 30
+    exec_time_min: int = 1440
     result_json_name: Optional[str] = None
     selected_nodes: list[str] = field(default_factory=list)
     excluded_nodes: list[str] = field(default_factory=list)
@@ -235,7 +235,7 @@ def submit_compss_job(
     max_machines: int = 5,
     cores_per_node: int = 4,
     ram_gb: int = 12,
-    exec_time_min: int = 30,
+    exec_time_min: int = 10080,
     result_json_name: Optional[str] = None,
     selected_nodes: Optional[list[str]] = None,
     excluded_nodes: Optional[list[str]] = None,
@@ -779,7 +779,7 @@ def submit_sbatch_job(
     partition: str = "all",
     cores_per_node: int = 4,
     ram_gb: int = 12,
-    exec_time_min: int = 30,
+    exec_time_min: int = 10080,
     result_json_name: Optional[str] = None,
     selected_nodes: Optional[list[str]] = None,
     excluded_nodes: Optional[list[str]] = None,
@@ -854,9 +854,7 @@ def submit_sbatch_job(
     python_bin = f"{remote_venv}/bin/python3"
     py_path = f"{remote_app}/src:{remote_app}/src/TensyGridEngine"
     quoted_args = " ".join(shlex.quote(a) for a in full_args)
-    hours = max(0, int(exec_time_min) // 60)
-    mins = max(1, int(exec_time_min) % 60)
-    time_limit = f"{hours:02d}:{mins:02d}:00"
+    # Do not set #SBATCH --time so Slurm uses the partition's default (infinite on Multivac)
     job_name = f"tg-{kind[:6]}"
 
     nodelist_line = f"#SBATCH --nodelist={clean_selected[0]}\n" if len(clean_selected) == 1 else ""
@@ -875,7 +873,6 @@ def submit_sbatch_job(
         "#SBATCH --ntasks=1\n"
         f"#SBATCH --cpus-per-task={int(chosen_cores)}\n"
         f"#SBATCH --mem={int(safe_ram_mb)}M\n"
-        f"#SBATCH --time={time_limit}\n"
         f"#SBATCH --output={run_dir}/sbatch-%j.out\n"
         f"#SBATCH --error={run_dir}/sbatch-%j.err\n"
         f"{nodelist_line}"
@@ -1295,7 +1292,7 @@ def generate_gos_xml(
     num_nodes: int = 5,
     cores_per_node: int = 4,
     ram_mb: int = 16384,
-    exec_time_min: int = 30,
+    exec_time_min: int = 10080,
     remote_home: str = "",
 ) -> dict[str, str]:
     """Generate COMPSs GOS resources.xml and project.xml for users who also have local COMPSs 4.0.0."""

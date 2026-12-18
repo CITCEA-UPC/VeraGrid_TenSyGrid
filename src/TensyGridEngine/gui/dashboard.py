@@ -134,7 +134,7 @@ class ClusterConfigPayload(BaseModel):
     cores_per_node: int = 4
     ram_per_core_gb: int = 3
     ram_gb: int = 12
-    exec_time_min: int = 30
+    exec_time_min: int = 1440
     notify_email: str = ""
     selected_nodes: list[str] = []
 

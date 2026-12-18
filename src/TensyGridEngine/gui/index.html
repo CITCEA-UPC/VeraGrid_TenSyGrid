@@ -1065,10 +1065,6 @@
               <input id="cluster-ram" type="number" value="12" min="2" max="512" onchange="saveClusterConfig()">
             </div>
             <div class="cluster-field">
-              <label for="cluster-time">Max Time (min)</label>
-              <input id="cluster-time" type="number" value="30" min="2" max="1440" onchange="saveClusterConfig()">
-            </div>
-            <div class="cluster-field">
               <label for="cluster-email">Notify Email (Slurm)</label>
               <input id="cluster-email" type="email" placeholder="user@upc.edu (optional)" autocomplete="email" oninput="saveClusterConfig()" onchange="saveClusterConfig()">
             </div>
@@ -3091,7 +3087,7 @@
         cores_per_node: cores,
         ram_per_core_gb: ramPerCore,
         ram_gb: ramGb,
-        exec_time_min: Math.max(2, parseInt(document.getElementById('cluster-time').value, 10) || 30),
+        exec_time_min: 1440,
         notify_email: (document.getElementById('cluster-email')?.value || '').trim(),
         selected_nodes: Array.from(selectedClusterNodes),
       };
@@ -3172,7 +3168,6 @@
           if (saved.ram_per_core_gb) document.getElementById('cluster-ram-per-core').value = saved.ram_per_core_gb;
           if (saved.ram_gb) document.getElementById('cluster-ram').value = saved.ram_gb;
           else recalcClusterRam();
-          if (saved.exec_time_min) document.getElementById('cluster-time').value = saved.exec_time_min;
           if (saved.notify_email && document.getElementById('cluster-email')) document.getElementById('cluster-email').value = saved.notify_email;
           if (saved.execution_mode === 'cluster') {
             setExecutionMode('cluster');
