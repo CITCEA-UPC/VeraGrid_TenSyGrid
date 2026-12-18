@@ -1088,10 +1088,11 @@
             <div id="cluster-summary-bar" class="cluster-summary-bar"></div>
             <div id="cluster-ram-note" class="cluster-note" style="display:none"></div>
             <div class="node-legend">
-              <span class="node-legend-item"><span class="node-legend-dot" style="background:var(--blue)"></span>Selected (click to deselect)</span>
-              <span class="node-legend-item"><span class="node-legend-dot" style="background:#10b981"></span>Available (click to select)</span>
-              <span class="node-legend-item"><span class="node-legend-dot" style="background:#f97316"></span>Occupied</span>
-              <span class="node-legend-item"><span class="node-legend-dot" style="background:#ef4444"></span>Down / Drained</span>
+              <span class="node-legend-item"><span class="node-legend-dot" style="background:var(--blue)"></span>selected (click to deselect)</span>
+              <span class="node-legend-item"><span class="node-legend-dot" style="background:#10b981"></span>idle (click to select)</span>
+              <span class="node-legend-item"><span class="node-legend-dot" style="background:#f59e0b"></span>mix</span>
+              <span class="node-legend-item"><span class="node-legend-dot" style="background:#f97316"></span>alloc</span>
+              <span class="node-legend-item"><span class="node-legend-dot" style="background:#ef4444"></span>drain / down</span>
               <span style="margin-left:auto;display:inline-flex;gap:6px">
                 <button id="clear-excluded-btn" class="btn btn-secondary" style="padding:3px 8px;font-size:11px;display:none;border-color:#eab308;color:#854d0e" onclick="clearExcludedClusterNodes()">Clear Excluded</button>
                 <button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="autoSelectClusterNodes()">Auto</button>
@@ -3293,9 +3294,10 @@
       container.style.display = 'block';
       summaryBar.innerHTML = `
         ${submitBanner}
-        <div class="cluster-stat"><strong>${s.available_nodes ?? 0}</strong> / ${s.total_nodes ?? 0} available</div>
+        <div class="cluster-stat"><strong>${s.idle_nodes ?? 0}</strong> idle · <strong>${s.mix_nodes ?? 0}</strong> mix / ${s.total_nodes ?? 0}</div>
         <div class="cluster-stat" style="border-color:#10b981"><strong>${s.matching_nodes ?? 0}</strong> matching (${s.requested_cores}c · ${Math.round((s.effective_ram_mb || 0) / 1024 * 10) / 10} GiB)</div>
-        <div class="cluster-stat" style="border-color:#f97316;color:#9a3412"><strong>${s.alloc_nodes ?? 0}</strong> occupied</div>
+        <div class="cluster-stat" style="border-color:#f97316;color:#9a3412"><strong>${s.alloc_nodes ?? 0}</strong> alloc</div>
+        ${(s.down_nodes || 0) > 0 ? `<div class="cluster-stat" style="border-color:#ef4444;color:#991b1b"><strong>${s.down_nodes}</strong> drain/down</div>` : ''}
         <div class="cluster-stat"><strong>${s.total_idle_cpus ?? 0}</strong> idle CPUs</div>
       `;
 
@@ -3322,11 +3324,10 @@
           ? 'excluded'
           : (n.state === 'idle' ? 'idle' : (n.state === 'mix' ? 'mix' : (n.state === 'down' ? 'down' : 'alloc')));
         const cls = isSelected ? `${baseCls} selected` : baseCls;
+        const slurmRaw = (n.raw_state || n.state || '').toLowerCase();
         const badgeTxt = isExcluded
-          ? 'Excluded'
-          : (isSelected
-            ? '✓ Selected'
-            : (n.state === 'alloc' ? 'Occupied' : (n.state === 'down' ? 'Down' : (n.fits_request ? 'Free' : 'Partial'))));
+          ? 'excluded'
+          : (isSelected ? `✓ ${slurmRaw}` : slurmRaw);
         const clickAttr = (n.available && !isExcluded) ? `onclick="toggleClusterNode('${n.name}')"` : '';
         return `
           <div class="node-chip ${cls}" ${clickAttr} title="State: ${n.raw_state}${isExcluded ? ' (Excluded after connection failure)' : ''} | Idle CPUs: ${n.cpus_idle}/${n.cpus_total} | RAM: ${n.memory_mb} MB">
