@@ -320,9 +320,27 @@ def _solve_reduced_pencil_eigenproblem(
 
     # Prefer shifts bounded away from both lambda=0 (structural slack-angle
     # mode) and common integer real poles to keep cond(A - sigma E_tilde) small.
-    for sigma in (0.37, 1.37, -0.37, 0.01, 1.0e-4):
+    # If all unregularized shifts fail (structurally singular algebraic block, e.g.
+    # an islanded/radial bus), retry once with a tiny 1e-9*I algebraic regularization
+    # and log a clear warning rather than falling back to O(N^3) dense QZ.
+    attempts: list[tuple[float, float]] = [
+        (0.37, 0.0),
+        (1.37, 0.0),
+        (-0.37, 0.0),
+        (0.01, 0.0),
+        (1.0e-4, 0.0),
+        (0.37, 1.0e-9),
+        (0.37, 1.0e-7),
+    ]
+    for sigma, reg in attempts:
         try:
             A_sigma = (A_csc - sigma * E_tilde_csc).tocsc()
+            if reg > 0.0:
+                print(
+                    f"[RMS Pencil] WARNING: Singular algebraic Jacobian for N={n_total}, r={r} "
+                    f"(likely islanded bus); applying {reg:.0e}*I regularization"
+                )
+                A_sigma = (A_sigma + sp.eye(n_total, format="csc") * reg).tocsc()
             lu = spla.splu(A_sigma)
             Y_cand = np.empty((n_total, r), dtype=np.float64)
             for j0 in range(0, r, block_size):
@@ -403,6 +421,11 @@ def run_dense_small_signal_stability(problem: RmsProblemTemplate,
                         f"solved in {time.perf_counter() - t_red:.2f}s ({len(reduced_result[0])} finite modes)"
                     )
                 else:
+                    if n_total > 1500:
+                        raise RuntimeError(
+                            f"Singular DAE pencil for N={n_total}, r={n_diff_rows} "
+                            "(likely islanded/disconnected bus); skipping O(N^3) dense QZ"
+                        )
                     print(f"[RMS Pencil] Reduced LU failed for N={n_total}, r={n_diff_rows}; falling back to dense QZ")
 
         if reduced_result is not None:

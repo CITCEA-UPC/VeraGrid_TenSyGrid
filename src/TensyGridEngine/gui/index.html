@@ -1129,6 +1129,7 @@
             </select>
             <button id="run-local-btn" class="btn btn-primary" onclick="runSimulation('local')">Run Analysis (Local)</button>
             <button id="run-cluster-btn" class="btn btn-secondary" style="border-color:var(--primary);color:var(--primary)" onclick="runSimulation('cluster')">Run Analysis (Cluster)</button>
+            <button id="run-cluster-all-btn" class="btn btn-secondary" style="border-color:var(--blue);color:var(--blue)" onclick="runClusterAnalysisAndN1()" title="Submit base-case analysis AND full N-1 contingency Job Array to Slurm in parallel">Run + N-1 (Cluster)</button>
             <button id="cancel-local-btn" class="btn btn-danger" onclick="cancelSimulation('local')"
               style="display:none">Stop Local</button>
             <button id="cancel-cluster-btn" class="btn btn-danger" onclick="cancelSimulation('cluster')"
@@ -1815,6 +1816,58 @@
       } finally {
         btn.disabled = false;
         btn.textContent = origBtnText;
+      }
+    }
+
+    async function runClusterAnalysisAndN1() {
+      const gridFilename = document.getElementById('grid-select').value;
+      const studySelect = document.getElementById('study-select');
+      const studyType = studySelect ? studySelect.value : 'RMS';
+      if (!gridFilename) {
+        showToast('Please select a grid first', 'warn');
+        return;
+      }
+      const cfg = getClusterConfig();
+      if (!cfg.username) {
+        showToast('Please enter the cluster username before running on the cluster.', 'error');
+        return;
+      }
+      const n1Study = studyType === 'ALL' ? 'RMS' : studyType;
+      const btn = document.getElementById('run-cluster-all-btn');
+      const origTxt = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = 'Submitting…'; }
+      try {
+        // 1. Launch base-case analysis on cluster
+        await runSimulation('cluster');
+        // 2. Also launch full N-1 Slurm Job Array in parallel for this grid & study
+        const qCfg = getContQueueConfig();
+        setBatchN1UiState('running');
+        document.getElementById('no-results-contingencies').style.display = 'none';
+        document.getElementById('contingencies-content').style.display = 'block';
+        const res = await fetch('/api/run-contingency-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            grid_filename: gridFilename,
+            study_type: n1Study,
+            types: ['generator', 'line', 'transformer'],
+            resume_previous: false,
+            ...qCfg,
+            execution_mode: 'cluster',
+            cluster: cfg,
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || 'Failed to start N-1 Job Array');
+        }
+        showToast(`Submitted base case + N-1 (${n1Study}) Job Array to Slurm`, 'success', 3500);
+        pollBatchContingencyStatus();
+      } catch (e) {
+        showToast('N-1 launch error: ' + e.message, 'error');
+        setBatchN1UiState('failed');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = origTxt; }
       }
     }
 
