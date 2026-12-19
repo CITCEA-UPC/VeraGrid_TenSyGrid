@@ -1497,6 +1497,7 @@
             <div style="display:inline-flex;gap:6px;flex-wrap:wrap">
               <button class="btn btn-secondary batch-filter-btn" data-filter="all" style="padding:3px 9px;font-size:11px" onclick="setBatchFilter('all')">All</button>
               <button class="btn btn-secondary batch-filter-btn" data-filter="unstable" style="padding:3px 9px;font-size:11px" onclick="setBatchFilter('unstable')">Unstable</button>
+              <button class="btn btn-secondary batch-filter-btn" data-filter="error" style="padding:3px 9px;font-size:11px" onclick="setBatchFilter('error')">Convergence Errors</button>
               <button class="btn btn-secondary batch-filter-btn" data-filter="generator" style="padding:3px 9px;font-size:11px" onclick="setBatchFilter('generator')">Generators</button>
               <button class="btn btn-secondary batch-filter-btn" data-filter="line" style="padding:3px 9px;font-size:11px" onclick="setBatchFilter('line')">Lines</button>
               <button class="btn btn-secondary batch-filter-btn" data-filter="transformer" style="padding:3px 9px;font-size:11px" onclick="setBatchFilter('transformer')">Transformers</button>
@@ -1570,7 +1571,7 @@
     }
 
     function studyBadge(study) {
-      return `<span class="badge ${studyBadgeClass(study)}">${studyLabel(study)}</span>`;
+      return `<span class="badge ${studyBadgeClass(study)}" style="width:116px;min-width:116px;text-align:center;box-sizing:border-box;justify-content:center">${studyLabel(study)}</span>`;
     }
 
     document.querySelectorAll('.tab').forEach(tab => {
@@ -1606,6 +1607,42 @@
       }
     }
 
+    function formatDuration(sec) {
+      if (sec === null || sec === undefined || Number.isNaN(Number(sec))) return '';
+      const s = Math.max(0, Number(sec));
+      if (s < 60) return `${s.toFixed(1)} s`;
+      if (s < 3600) {
+        const m = Math.floor(s / 60);
+        const rem = Math.round(s % 60);
+        return rem > 0 ? `${m} min ${rem} s` : `${m} min`;
+      }
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      return m > 0 ? `${h} h ${m} min` : `${h} h`;
+    }
+
+    function timePill(sec, fallbackStr = '') {
+      const hasNum = sec !== null && sec !== undefined && !Number.isNaN(Number(sec));
+      const txt = hasNum ? formatDuration(sec) : (fallbackStr || '');
+      if (!txt) {
+        return `<span style="display:inline-flex;align-items:center;justify-content:center;gap:3px;width:98px;min-width:98px;padding:2px 6px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0;color:#94a3b8;font-size:11px;font-weight:700;white-space:nowrap;box-sizing:border-box">⏱ —</span>`;
+      }
+      let bg = '#ecfdf5', bd = '#86efac', col = '#166534'; // < 1 min: green
+      if (hasNum) {
+        const s = Number(sec);
+        if (s >= 3600) {
+          bg = '#fffbeb'; bd = '#fcd34d'; col = '#92400e'; // >= 1 h: amber
+        } else if (s >= 60) {
+          bg = '#eff6ff'; bd = '#93c5fd'; col = '#1e40af'; // 1-59 min: blue
+        }
+      } else if (/^\d+:\d+:\d+/.test(txt)) {
+        bg = '#fffbeb'; bd = '#fcd34d'; col = '#92400e';
+      } else if (/^\d+:\d+/.test(txt) && !txt.startsWith('0:')) {
+        bg = '#eff6ff'; bd = '#93c5fd'; col = '#1e40af';
+      }
+      return `<span style="display:inline-flex;align-items:center;justify-content:center;gap:3px;width:98px;min-width:98px;padding:2px 6px;border-radius:6px;background:${bg};border:1px solid ${bd};color:${col};font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;box-sizing:border-box">⏱ ${txt}</span>`;
+    }
+
     async function loadResults() {
       const container = document.getElementById('results-list');
       try {
@@ -1628,26 +1665,23 @@
 
         container.innerHTML = results.map(r => {
           const resultStatus = r.status || (r.stable ? 'STABLE' : (r.margin < 0.001 ? 'MARGINAL' : 'UNSTABLE'));
-          const statusBadge = r.error ? '<span class="badge red">ERROR</span>' :
-            resultStatus === 'STABLE' ? '<span class="badge green">STABLE</span>' :
-              resultStatus === 'MARGINAL' ? '<span class="badge yellow">MARGINAL</span>' :
-                '<span class="badge red">UNSTABLE</span>';
+          const stStyle = 'width:96px;min-width:96px;text-align:center;box-sizing:border-box;justify-content:center';
+          const statusBadge = r.error ? `<span class="badge red" style="${stStyle}">ERROR</span>` :
+            resultStatus === 'STABLE' ? `<span class="badge green" style="${stStyle}">STABLE</span>` :
+              resultStatus === 'MARGINAL' ? `<span class="badge yellow" style="${stStyle}">MARGINAL</span>` :
+                `<span class="badge red" style="${stStyle}">UNSTABLE</span>`;
           const date = new Date(r.modified * 1000).toLocaleString();
-          const elapsed = r.elapsed_seconds != null
-            ? (r.elapsed_seconds >= 60
-              ? `${Math.floor(r.elapsed_seconds / 60)}m ${Math.round(r.elapsed_seconds % 60)}s`
-              : `${r.elapsed_seconds.toFixed(1)}s`)
-            : '';
-          const elapsedPart = elapsed ? ` · ${elapsed}` : '';
+          const tBadge = timePill(r.elapsed_seconds);
           return `
         <div class="result-item" onclick="loadResult('${r.filename}', event)">
           <div class="result-info">
             <div class="result-name">${r.grid_name}</div>
             <div class="result-meta">
-              ${r.n_eigenvalues || 0} eigenvalues · Margin: ${r.margin?.toExponential(2) || 'N/A'}${elapsedPart} · ${date}
+              ${r.n_eigenvalues || 0} eigenvalues · Margin: ${r.margin?.toExponential(2) || 'N/A'} · ${date}
             </div>
           </div>
           <div class="result-actions">
+            ${tBadge}
             ${studyBadge(r.study)}
             ${statusBadge}
             <button class="btn btn-danger btn-sm" onclick="event.stopPropagation(); deleteResult('${r.filename}')">Delete</button>
@@ -3813,38 +3847,51 @@
           const isRunning = r.slurm_state === 'RUNNING';
           const isPending = r.slurm_state === 'PENDING';
           const isActive = isRunning || isPending;
-          const badgeColor = isRunning
-            ? 'var(--blue)'
-            : (isPending ? '#d97706' : (r.slurm_state === 'COMPLETED' ? 'var(--green)' : (r.slurm_state === 'FAILED' ? 'var(--red)' : 'var(--muted)')));
-          const stateLabel = isRunning ? '● RUNNING' : (isPending ? '◷ PENDING' : r.slurm_state);
+          const stateBadgeStyle = 'display:inline-flex;align-items:center;justify-content:center;width:96px;min-width:96px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;box-sizing:border-box;white-space:nowrap';
+          const statePill = isRunning
+            ? `<span style="${stateBadgeStyle};background:rgba(0,123,255,0.12);color:var(--blue)">● RUNNING</span>`
+            : (isPending
+              ? `<span style="${stateBadgeStyle};background:rgba(217,119,6,0.14);color:#b45309">◷ PENDING</span>`
+              : (r.slurm_state === 'COMPLETED'
+                ? `<span style="${stateBadgeStyle};background:rgba(22,163,74,0.12);color:var(--green)">COMPLETED</span>`
+                : (r.slurm_state === 'FAILED'
+                  ? `<span style="${stateBadgeStyle};background:rgba(227,0,26,0.12);color:var(--red)">FAILED</span>`
+                  : `<span style="${stateBadgeStyle};background:#f1f5f9;color:var(--muted)">${r.slurm_state}</span>`)));
           const when = r.modified ? new Date(r.modified * 1000).toLocaleString() : '';
           const kindLabel = (r.kind === 'contingency_batch' || r.kind === 'contingency_array') ? 'N-1 Scan' : (r.kind === 'contingency' ? 'Contingency' : 'Analysis');
-          const dlBadge = r.already_downloaded ? '<span style="font-size:11px;color:var(--green);margin-left:6px">✓ Downloaded</span>' : (r.tensygrid_name || r.has_batch_json ? '<span style="font-size:11px;color:#d97706;margin-left:6px">Pending download</span>' : '');
-          let actionBtns = '';
+          const dlBadge = r.already_downloaded
+            ? '<span style="font-size:11px;color:var(--green);margin-left:6px">✓ Downloaded</span>'
+            : (r.tensygrid_name ? '<span style="font-size:11px;color:#d97706;margin-left:6px">Pending download</span>' : '');
           let rowClick = '';
+          let rowHint = '';
           if (isActive) {
             rowClick = `onclick="resumeClusterRun('${r.run_id}')"`;
-            actionBtns += `<button class="btn btn-primary" style="padding:4px 10px;font-size:12px" onclick="event.stopPropagation(); resumeClusterRun('${r.run_id}')">Resume</button>`;
-          } else if (r.tensygrid_name) {
+            rowHint = 'Click to resume live tracking';
+          } else if (r.tensygrid_name || r.has_batch_json) {
             rowClick = `onclick="loadClusterRun('${r.run_id}')"`;
-            actionBtns += `<button class="btn btn-secondary" style="padding:4px 10px;font-size:12px" onclick="event.stopPropagation(); loadClusterRun('${r.run_id}')">${r.already_downloaded ? 'Open' : 'Download & Open'}</button>`;
-          } else if (r.has_batch_json) {
-            rowClick = `onclick="loadClusterRun('${r.run_id}')"`;
-            actionBtns += `<button class="btn btn-secondary" style="padding:4px 10px;font-size:12px" onclick="event.stopPropagation(); loadClusterRun('${r.run_id}')">Load N-1 Table</button>`;
+            rowHint = r.has_batch_json ? 'Click to open N-1 table' : (r.already_downloaded ? 'Click to open result' : 'Click to download & open');
           }
-          actionBtns += `<button class="btn btn-danger" style="padding:4px 10px;font-size:12px;margin-left:6px" onclick="event.stopPropagation(); deleteClusterRun('${r.run_id}')">Delete</button>`;
+          const resumeSlot = isActive
+            ? `<button class="btn btn-primary btn-sm" style="width:74px;justify-content:center" onclick="event.stopPropagation(); resumeClusterRun('${r.run_id}')">Resume</button>`
+            : `<span style="display:inline-block;width:74px"></span>`;
+          const actionBtns = `${resumeSlot}<button class="btn btn-danger btn-sm" onclick="event.stopPropagation(); deleteClusterRun('${r.run_id}')">Delete</button>`;
+          const tBadge = timePill(r.elapsed_seconds, r.slurm_time);
           return `
-            <div class="result-item" ${rowClick} style="cursor:${rowClick ? 'pointer' : 'default'}">
+            <div class="result-item" ${rowClick} title="${rowHint}" style="cursor:${rowClick ? 'pointer' : 'default'}">
               <div class="result-info">
                 <div class="result-name" style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
-                  <strong style="color:${badgeColor}">${stateLabel}</strong>
-                  ${studyBadge(r.study_type)}
-                  <span>${kindLabel} — ${r.grid_filename || r.run_id}</span>
+                  <span>${r.grid_filename || r.run_id}</span>
+                  <span style="font-size:11px;font-weight:600;color:var(--muted);padding:1px 6px;border-radius:4px;background:#f1f5f9">${kindLabel}</span>
                   ${r.job_id ? `<span style="font-size:11px;color:var(--muted)">#${r.job_id}</span>` : ''}${dlBadge}
                 </div>
                 <div class="result-meta">${r.run_id} · ${when}</div>
               </div>
-              <div style="display:flex;align-items:center">${actionBtns}</div>
+              <div class="result-actions">
+                ${tBadge}
+                ${studyBadge(r.study_type)}
+                ${statePill}
+                ${actionBtns}
+              </div>
             </div>
           `;
         }).join('');
@@ -4503,19 +4550,23 @@
       const workers = (data.workers_used || []).join(', ') || (data.compss_active ? 'waiting for workers' : 'local');
       meta.textContent = `${data.study} · ${data.compss_active ? 'PyCOMPSs' : 'Local'} · ${doneCount}/${total} (${pct}%) · Workers: ${workers}`;
 
+      const errCount = data.error_count ?? (data.contingencies || []).filter(c => c.status === 'ERROR').length;
+      const elapsedFmt = formatDuration(data.elapsed_seconds ?? 0) || '0.0s';
       summary.innerHTML = `
         <div class="cluster-stat"><strong>${doneCount}/${total}</strong> Completed</div>
         <div class="cluster-stat" style="border-color:var(--red);color:var(--red)"><strong>${data.unstable_count ?? 0}</strong> Unstable</div>
         <div class="cluster-stat" style="border-color:var(--yellow)"><strong>${data.marginal_count ?? 0}</strong> Marginal</div>
         <div class="cluster-stat" style="border-color:var(--green);color:var(--green)"><strong>${data.stable_count ?? 0}</strong> Stable</div>
+        <div class="cluster-stat" style="border-color:#94a3b8;color:${errCount > 0 ? '#9a3412' : 'var(--muted)'}"><strong>${errCount}</strong> Convergence Errors</div>
         <div class="cluster-stat" style="border-color:var(--blue);color:#004085"><strong>${runningItems.length}</strong> Running</div>
         <div class="cluster-stat"><strong>${queuedItems.length}</strong> Queued</div>
-        <div class="cluster-stat"><strong>${data.elapsed_seconds ?? 0}s</strong> Elapsed</div>
+        <div class="cluster-stat" style="background:#f1f5f9;border-color:#cbd5e1;color:#0f172a"><strong>⏱ ${elapsedFmt}</strong> Elapsed</div>
       `;
 
       const matchesFilter = (type, status) => {
         if (currentBatchFilter === 'all') return true;
         if (currentBatchFilter === 'unstable') return status === 'UNSTABLE';
+        if (currentBatchFilter === 'error') return status === 'ERROR';
         return type === currentBatchFilter;
       };
 
@@ -4546,7 +4597,7 @@
             <td>${marginTxt}</td>
             <td>${dampTxt}</td>
             <td>${c.worker || '—'}</td>
-            <td>${c.elapsed_seconds ?? '—'}</td>
+            <td style="font-variant-numeric:tabular-nums"><strong>${c.elapsed_seconds != null ? formatDuration(c.elapsed_seconds) : '—'}</strong></td>
             <td>${actionBtn}</td>
           </tr>
         `);

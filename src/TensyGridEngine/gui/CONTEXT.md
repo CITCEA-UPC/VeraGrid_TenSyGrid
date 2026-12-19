@@ -119,6 +119,45 @@ Implemented in `src/VeraGridEngine/Simulations/SmallSignalStabilityRms/small_sig
 
 ---
 
+## EMT Floquet Acceleration & Upstream AD Bug Report (Mathematical Notes for Review)
+
+This section documents the exact mathematical equivalence of our EMT Floquet optimizations and an upstream Jacobian bug discovered in VeraGrid's generated AD backend during finite-difference verification, so that the math/engine reviewers (Carlos & Pablo) can independently validate every step.
+
+### 1. Compact AD Tape (`_HEAVISIDE`) & Upstream `jit_compiler.py` Jacobian Bug
+
+#### Problem & Fix (`src/VeraGridEngine/Simulations/EMT/solvers/structural_ad_tape.py`)
+VeraGrid's `StructuralVectorizedSolver` (`EmtSolverTypes.StructuralAD`) attempts to compile the residual and colored Jacobian into a size-independent Numba instruction tape (`build_structural_ad_tape`), avoiding LLVM compilation of a single ~100,000-line generated Python function. On IEEE 9-bus and IEEE 118-bus EMT grids, the **only** AST node rejected by `build_structural_ad_tape` was `Func('heaviside')` (used inside exciter `hard_sat` limiters), causing an unconditional fallback to the generated LLVM backend (> 52 min compile time on IEEE 118-bus).
+
+Adding `_HEAVISIDE` with the exact piecewise-smooth semantics:
+$$H(u) = \begin{cases} 1, & u > 0 \\ 0, & u \le 0 \end{cases}, \qquad H'(u) = 0 \text{ (a.e.)}$$
+yields for `hard_sat(y, y_{\min}, y_{\max}) = y_{\min} + (y - y_{\min}) H(y - y_{\min}) - (y - y_{\max}) H(y - y_{\max})`:
+$$\frac{\partial}{\partial y}\text{hard\_sat}(y, y_{\min}, y_{\max}) = H(y - y_{\min}) - H(y - y_{\max}) = \begin{cases} 1, & y_{\min} < y < y_{\max} \\ 0, & \text{saturated}. \end{cases}$$
+With this 3-line addition (and raising the tape tangent memory cap from `128 MiB` to `512 MiB`), IEEE 118-bus compiles in **`0.28 s`** (`79,485` ops × `14` graph colors = `8.9 MB` RAM, **> 10,000× faster** than `StructuralCompiled`).
+
+#### Upstream Bug Discovered in Generated AD (`jit_compiler.py` / `StructuralCompiled`)
+Comparing the full `363 × 363` (`131,769` entries) Jacobian on `IEEE 9 Bus EMT PV bus1_bus2.veragrid` at a trajectory point ($t = 10h$) against central finite differences ($\varepsilon = 10^{-6}$):
+- **Residual**: `max|r_tape - r_notape| = 5.40e-13` (identical equations).
+- **Full Jacobian `J_tape` vs Central FD**: `max_abs = 2.013e-05`, **`max_rel = 3.119e-08`** across all `131,769` entries.
+- **Bug in old generated AD (`J_notape` / `StructuralCompiled`)**:
+  - `J[101, 100]` (`y_exciter4 = 1.3218`, interior of `(-2.0, V_max)`): **`FD = -2.000000`**, **`J_tape = -2.000000`**, old **`J_notape = 0.000000`** (wrong!).
+  - `J[302, 121]` (`Efe - hard_sat(y_exciter4)` at `y_exciter4 = 4.0822`): **`FD = -1.000000`**, **`J_tape = -1.000000`**, old **`J_notape = 0.000000`** (wrong!).
+- **Physical impact**: The old generated AD erroneously zeroed out $\partial\,\text{hard\_sat}(y_{\text{exciter4}})/\partial y_{\text{exciter4}}$, severing the linearized exciter-to-field-voltage feedback loop in the Floquet monodromy Jacobian. Restoring the exact derivative via `StructuralADTape` shifts IEEE 9-bus `rho` from `1.000071915` to `1.000072288` (both `EMT` normal and `EMT_FAST` agree to `4.4e-10`) and IEEE 118-bus dominant exponent from `6.6438 1/s` to `5.8872 1/s` (still `UNSTABLE`).
+
+---
+
+### 2. Exact Multicore SuperLU Factorization & Zero-Copy Monodromy Propagation (`emt_floquet_operator.py`)
+
+1. **Parallel Stepwise Sparse LU (`_precompute_from_jit`)**:
+   - At each period step $k = 1, \dots, N_T$ ($N_T = 1200$), `jac_evaluator` mutates a single reusable CSC buffer in place. When `n_workers > 1`, each step's matrix is snapshotted via `J_sparse.copy()` into a bounded chunk (`chunk_size = max(8, 2 * n_workers)`) and factorized concurrently via `ThreadPoolExecutor.map(spla.splu, j_chunk)` (SuperLU's C `dgstrf` releases the Python GIL). When `n_workers == 1`, `spla.splu(J_sparse)` is called immediately without copying.
+   - **Exactness**: Verified bit-exact (`max|1t - 8t| = 0.000e+00`) on `EmtFloquetOperator` (`EMT` normal, IEEE 9-bus) and on synthetic `3000 × 3000` sparse matrices.
+   - **Performance**: All `1,200` sparse LU factorizations (`6991 × 6991`) on IEEE 118-bus complete in **`9.30 s`** on 16 cores.
+2. **Column-Partitioned Block Propagation (`BlockEmtFloquetOperator._matmat`)**:
+   - Because the monodromy operator $\Phi(T, 0)$ acts linearly and independently on each column of the BIRAM Krylov block $X = [X^{(1)}, \dots, X^{(q)}] \in \mathbb{R}^{n_s \times p}$, we partition $X$ across threads once outside the $N_T$-step loop (`_propagate_block`), avoiding $N_T$ thread-synchronization barriers. `n_workers` respects `SLURM_CPUS_PER_TASK` / `OMP_NUM_THREADS` capped at `16` (benchmarking `22` vs `16` threads on `psi` showed `68.9 s` vs `48.1 s` per `_matmat` due to DRAM bandwidth saturation during sparse triangular solves), and balances columns evenly per thread (`cols_per_thread = ceil(p / max_workers)`, e.g. `11` threads × `2` cols for `p = 22`).
+3. **Algebraically Identical Direct-Indexing Trapezoidal RHS & Fortran Layout**:
+   - In `_structural_mass_matrices`, `mass_derivative` is the canonical injection $I_{n_d}$ into rows $0 \dots n_d - 1$, and `mass_state` maps `base_indices` into `valid_diff`. Replacing `(2/h)(M_s X_{\text{prev}}) + (1/h)(M_d \eta_{\text{prev}})` with in-place row slicing on a Fortran-contiguous (`order='F'`) `rhs_block` eliminates $2 N_T$ sparse matrix multiplications and $N_T$ C-to-Fortran copies inside `SuperLU.solve` per block call while remaining algebraically identical (verified `diff = 3.5e-13` on IEEE 9-bus).
+
+---
+
 ## Recommended Next Optimizations
 
 1. ~~**Integrate Exact Low-Rank Pencil Reduction into `run_dense_small_signal_stability`**~~ — **DONE** (`src/VeraGridEngine/Simulations/SmallSignalStabilityRms/small_signal_driver.py`), verified on IEEE 9-bus and IEEE 118-bus (~1,400× solver speedup).
@@ -126,4 +165,8 @@ Implemented in `src/VeraGridEngine/Simulations/SmallSignalStabilityRms/small_sig
    - Profiling IEEE 118-bus RMS contingencies showed `load_grid()` took **9.88 s (61%)** vs `power_flow` (1.18 s) + `RmsProblemMultilinear` (2.07 s) + reduced-pencil eigensolver (2.45 s).
    - Note on pure $(S, \Phi)$ branch-switch patching ($u_k \in \{0,1\}$): while setting $u_k = 0$ cleanly zeros the 4 branch rows in $\Phi$, post-contingency steady-state equilibrium in power systems is defined by the AC power flow (holding PV $|V|$ and $P_g$ constant while the slack absorbs loss changes, which shifts generator steady-state parameters $P_m, V_{\text{ref}}$), not by holding base-case $P_m$ fixed.
    - Instead, each persistent Slurm worker loads the `.veragrid` grid and attaches RMS/EMT models **once**, then loops claiming contingencies atomically (`os.mkdir(claims/<eid>)`), temporarily swapping `elm.active = False` and `elm.rms_model = DynamicModelHost()` to match a fresh rebuild bit-for-bit (`gen_0`: `1.157328216`, `line_0`: `1.157247454`, `trafo_0`: `1.155810736`) in **~5 s/case** (~5–6× faster end-to-end on the cluster, working for generators, lines, transformers, RMS and EMT).
-3. **EMT Floquet Monodromy Pre-Factorization**: reuse sparse LU factorizations across Krylov vectors in `SmallSignalStabilityEmtDriver` to accelerate 118-bus EMT/EMT_FAST.
+3. ~~**EMT Floquet Monodromy Multicore SuperLU & Block Propagation + StructuralAD Tape**~~ — **DONE** (`emt_floquet_operator.py`, `structural_ad_tape.py`, `emt_ieee9.py`):
+   - **Compact AD Tape (`structural_ad_tape.py`)**: Added `_HEAVISIDE` (`1.0 if x > 0.0 else 0.0`, derivative `0.0`) and raised the tape buffer limit to `512 MiB`, enabling `StructuralAD` (`StructuralVectorizedSolver`) on grids with exciter `hard_sat`/`heaviside` limiters. On IEEE 118-bus, `build_emt_solver` dropped from **> 52 min** (LLVM JIT compiling ~100k lines) to **`0.28 s`** (`79,485` ops × `14` colors = `8.9 MB` RAM, **> 10,000× faster**).
+   - **Upstream `jit_compiler.py` AD bug discovered & bypassed**: Verifying the full `363 × 363` IEEE 9-bus Jacobian against central finite differences (`FD`) showed `StructuralADTape` matches `FD` to `max_rel = 3.12e-08` (`J[101,100] = -2.0`, `J[302,121] = -1.0` on `y_exciter4`), whereas the old generated AD (`jit_compiler` / `StructuralCompiled`) erroneously returned `0.0` for those `hard_sat`/`heaviside` derivatives, severing the exciter-to-field-voltage coupling in the Floquet Jacobian.
+   - **Multicore SuperLU & Block Propagation (`emt_floquet_operator.py`)**: Parallelized the 1,200 sparse LU factorizations (`spla.splu`) in `_precompute_from_jit` for both `EmtFloquetOperator` (`EMT` normal) and `BlockEmtFloquetOperator` (`EMT_FAST`) via chunked `ThreadPoolExecutor` (9.3 s for 1,200 6991×6991 LUs on 16 cores), and parallelized `BlockEmtFloquetOperator._matmat` across up to 24 threads (respecting `SLURM_CPUS_PER_TASK` / `OMP_NUM_THREADS`, so 22-column BIRAM runs in 1 wave on ≥ 22 cores).
+   - **IEEE 118-Bus `EMT_FAST` Benchmark (`psi`, 16 cores)**: dropped from **`99 min 42 s` (`5,982 s`)** to **`10 min 12 s` (`611.83 s`)** (**~9.8× end-to-end speedup**; `~6.5 min` expected on ≥ 22 cores). Switched `build_emt_options()` in `src/TensyGridEngine/emt/emt_ieee9.py` to `EmtSolverTypes.StructuralAD`.

@@ -15,7 +15,7 @@ from VeraGridEngine.enumerations import DynamicIntegrationMethod
 # Instruction codes are private to the tape builder and its numerical kernel.
 _CONST, _STATE, _PARAM, _DIFF, _STEP = range(5)
 _ADD, _SUB, _MUL, _DIV, _NEG, _POWER = range(5, 11)
-_SIN, _COS, _EXP, _LOG, _SQRT, _ABS = range(11, 17)
+_SIN, _COS, _EXP, _LOG, _SQRT, _ABS, _HEAVISIDE = range(11, 18)
 
 
 @njit(cache=True)
@@ -77,9 +77,12 @@ def _evaluate_values(ops, left, right, literals, states, params, history,
         elif op == _SQRT:
             value = np.sqrt(values[a])
             da = 0.5 / (value + 1e-15)
-        else:  # _ABS
+        elif op == _ABS:
             value = abs(values[a])
             da = np.sign(values[a])
+        else:  # _HEAVISIDE
+            value = 1.0 if values[a] > 0.0 else 0.0
+            da = 0.0
         values[i] = value
         partial_left[i] = da
         partial_right[i] = db
@@ -162,7 +165,8 @@ def build_structural_ad_tape(equations, variables, parameters, colors, matrix, m
                 if var.base_var is not None}
     binary_ops = {'+': _ADD, '-': _SUB, '*': _MUL, '/': _DIV}
     functions = {'sin': _SIN, 'cos': _COS, 'exp': _EXP,
-                 'log': _LOG, 'sqrt': _SQRT, 'abs': _ABS}
+                 'log': _LOG, 'sqrt': _SQRT, 'abs': _ABS,
+                 'heaviside': _HEAVISIDE}
     instructions = []
     slots = {}
     n_colors = int(max(colors, default=-1)) + 1
@@ -227,7 +231,7 @@ def build_structural_ad_tape(equations, variables, parameters, colors, matrix, m
                 op, a = functions[node.op], slots[id(node.arg)]
             slots[key] = len(instructions)
             instructions.append((op, a, b, literal))
-            if len(instructions) * n_colors * 8 > 128 * 1024 * 1024:
+            if len(instructions) * n_colors * 8 > 512 * 1024 * 1024:
                 return None
     roots = [slots[id(equation)] for equation in equations]
     return StructuralADTape(instructions, roots, colors, matrix, methods[method])

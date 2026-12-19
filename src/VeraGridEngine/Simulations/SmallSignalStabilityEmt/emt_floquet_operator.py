@@ -17,6 +17,8 @@ Included Operators:
 - AkStackBlockEmtFloquetOperator: Explicit pre-computed transition matrix stack operator.
 """
 
+import concurrent.futures
+import os
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
@@ -24,6 +26,25 @@ from typing import Any, Optional
 from VeraGridEngine.Simulations.SmallSignalStabilityEmt.emt_floquet_numba_kernels import apply_ak_stack_block_numba
 from VeraGridEngine.basic_structures import Mat, Vec
 from VeraGridEngine.enumerations import DynamicIntegrationMethod
+
+
+def _floquet_num_threads(n_total: int) -> int:
+    """Choose safe thread count for SuperLU factorizations and block solves.
+
+    Respects SLURM_CPUS_PER_TASK / OMP_NUM_THREADS so 1-core Slurm array
+    workers never oversubscribe, while multi-core jobs and local runs scale
+    across available CPUs (capped at 16 to avoid DRAM bandwidth saturation
+    during sparse triangular solves).
+    """
+    if n_total < 300:
+        return 1
+    env_val = os.environ.get("SLURM_CPUS_PER_TASK") or os.environ.get("OMP_NUM_THREADS")
+    if env_val:
+        try:
+            return max(1, min(16, int(env_val)))
+        except ValueError:
+            pass
+    return max(1, min(16, int(os.cpu_count() or 1)))
 
 
 def _differential_base_indices(problem: Any) -> np.ndarray:
@@ -160,32 +181,60 @@ class EmtFloquetOperator(spla.LinearOperator):
         if self.method == DynamicIntegrationMethod.DaeTrapezoidal and d_trajectory is None:
             raise ValueError("Trapezoidal Floquet requires the captured derivative trajectory")
 
-        for i in range(1, len(self.trajectory)):
-            step_k = self.trajectory[i]
-            step_prev = self.trajectory[i - 1]
-            step_prev2 = self.trajectory[i - 2] if i > 1 else step_prev
+        n_workers = _floquet_num_threads(self.n_total)
+        chunk_size = max(8, 2 * n_workers)
+        j_chunk: list[sp.csc_matrix] = []
 
-            x_k = step_k[0] if isinstance(step_k, tuple) else step_k
-            x_prev = step_prev[0] if isinstance(step_prev, tuple) else step_prev
-            x_prev2 = step_prev2[0] if isinstance(step_prev2, tuple) else step_prev2
-            t_curr = t_trajectory[i] if t_trajectory is not None else (i * self.h)
-
-            if n_ev_params > 0:
-                ev_params = self.problem.def_event_params_fn(ev_params, float(t_curr))
-                full_params[:n_ev_params] = ev_params
-
-            d_prev = dx_dummy.copy()
-            if d_trajectory is not None:
-                d_prev[:self.n_states] = np.asarray(d_trajectory[i - 1], dtype=np.float64)[:self.n_states]
-            if self.method == DynamicIntegrationMethod.DaeTrapezoidal:
-                J_sparse = jac_evaluator(states=x_k, params=full_params, history=x_prev,
-                                         d_history=d_prev, h=self.h, history2=x_prev2)
-                self.mass_state_matrices.append(self.mass_state)
-                self.mass_derivative_matrices.append(self.mass_derivative)
+        def _flush_chunk(executor: Optional[concurrent.futures.ThreadPoolExecutor]) -> None:
+            if not j_chunk:
+                return
+            if executor is not None and len(j_chunk) > 1:
+                self.lu_solvers.extend(executor.map(spla.splu, j_chunk))
             else:
-                J_sparse = jac_evaluator(states=x_k, params=full_params, history=x_prev,
-                                         d_history=dx_dummy, h=self.h, history2=x_prev2)
-            self.lu_solvers.append(spla.splu(J_sparse))
+                for J_mat in j_chunk:
+                    self.lu_solvers.append(spla.splu(J_mat))
+            j_chunk.clear()
+
+        executor = (
+            concurrent.futures.ThreadPoolExecutor(max_workers=n_workers)
+            if n_workers > 1 else None
+        )
+        try:
+            for i in range(1, len(self.trajectory)):
+                step_k = self.trajectory[i]
+                step_prev = self.trajectory[i - 1]
+                step_prev2 = self.trajectory[i - 2] if i > 1 else step_prev
+
+                x_k = step_k[0] if isinstance(step_k, tuple) else step_k
+                x_prev = step_prev[0] if isinstance(step_prev, tuple) else step_prev
+                x_prev2 = step_prev2[0] if isinstance(step_prev2, tuple) else step_prev2
+                t_curr = t_trajectory[i] if t_trajectory is not None else (i * self.h)
+
+                if n_ev_params > 0:
+                    ev_params = self.problem.def_event_params_fn(ev_params, float(t_curr))
+                    full_params[:n_ev_params] = ev_params
+
+                d_prev = dx_dummy.copy()
+                if d_trajectory is not None:
+                    d_prev[:self.n_states] = np.asarray(d_trajectory[i - 1], dtype=np.float64)[:self.n_states]
+                if self.method == DynamicIntegrationMethod.DaeTrapezoidal:
+                    J_sparse = jac_evaluator(states=x_k, params=full_params, history=x_prev,
+                                             d_history=d_prev, h=self.h, history2=x_prev2)
+                    self.mass_state_matrices.append(self.mass_state)
+                    self.mass_derivative_matrices.append(self.mass_derivative)
+                else:
+                    J_sparse = jac_evaluator(states=x_k, params=full_params, history=x_prev,
+                                             d_history=dx_dummy, h=self.h, history2=x_prev2)
+                if executor is not None:
+                    j_chunk.append(J_sparse.copy())
+                    if len(j_chunk) >= chunk_size:
+                        _flush_chunk(executor)
+                else:
+                    self.lu_solvers.append(spla.splu(J_sparse))
+            _flush_chunk(executor)
+        finally:
+            if executor is not None:
+                executor.shutdown(wait=True)
 
     def _precompute_lu_factorizations(self)-> None:
         """
@@ -216,38 +265,49 @@ class EmtFloquetOperator(spla.LinearOperator):
         v_curr = np.zeros(self.n_total, dtype=np.float64)
         v_curr[:self.n_states] = v0[:self.n_states]
 
-        v_prev = v_curr.copy()
-        v_prev2 = v_curr.copy()
+        v_prev = v_curr
+        v_prev2 = v_curr
         # Scaled derivative history remains internal to trapezoidal propagation.
         # A supplied DAE-consistent derivative seeds the initial history;
         # the default remains zero for analyses without a tangent map.
         eta_prev = self.h * (self.initial_tangent_derivative @ v0)
-        rhs = np.zeros_like(v_curr)
+        rhs = np.zeros(self.n_total, dtype=np.float64)
         valid_diff = np.flatnonzero(self.diff_base_indices >= 0)
         base_indices = self.diff_base_indices[valid_diff]
+        n_diff = self.n_diff
+        inv_h = 1.0 / self.h
+        two_inv_h = 2.0 * inv_h
+        is_trapezoidal = (self.method == DynamicIntegrationMethod.DaeTrapezoidal)
+        is_bdf2 = (self.method == DynamicIntegrationMethod.DaeBDF2)
+        is_identity_diff = (
+            len(valid_diff) == n_diff
+            and np.array_equal(valid_diff, base_indices)
+        )
 
-        for step_index, lu in enumerate(self.lu_solvers):
-            if self.method == DynamicIntegrationMethod.DaeBackEuler:
-                rhs[:self.n_states] = v_prev[:self.n_states] / self.h
-            elif self.method == DynamicIntegrationMethod.DaeBDF2:
-                rhs[:self.n_states] = (2.0 * v_prev[:self.n_states] - 0.5 * v_prev2[:self.n_states]) / self.h
-            elif self.method == DynamicIntegrationMethod.DaeTrapezoidal:
-                rhs[:] = (
-                    (2.0 / self.h) * (self.mass_state_matrices[step_index] @ v_prev[:self.n_states])
-                    + (1.0 / self.h) * (self.mass_derivative_matrices[step_index] @ eta_prev)
-                )
+        for lu in self.lu_solvers:
+            if is_trapezoidal:
+                if is_identity_diff:
+                    rhs[:n_diff] = two_inv_h * v_prev[:n_diff] + inv_h * eta_prev
+                else:
+                    rhs[:n_diff] = inv_h * eta_prev
+                    rhs[valid_diff] += two_inv_h * v_prev[base_indices]
+            elif is_bdf2:
+                rhs[:self.n_states] = (2.0 * v_prev[:self.n_states] - 0.5 * v_prev2[:self.n_states]) * inv_h
             else:
-                rhs[:self.n_states] = v_prev[:self.n_states] / self.h
+                rhs[:self.n_states] = v_prev[:self.n_states] * inv_h
 
             v_curr = lu.solve(rhs)
 
-            if self.method == DynamicIntegrationMethod.DaeTrapezoidal:
-                eta_prev[valid_diff] = 2.0 * (
-                    v_curr[base_indices] - v_prev[base_indices]
-                ) - eta_prev[valid_diff]
+            if is_trapezoidal:
+                if is_identity_diff:
+                    eta_prev = 2.0 * (v_curr[:n_diff] - v_prev[:n_diff]) - eta_prev
+                else:
+                    eta_prev[valid_diff] = 2.0 * (
+                        v_curr[base_indices] - v_prev[base_indices]
+                    ) - eta_prev[valid_diff]
 
-            v_prev2 = v_prev.copy()
-            v_prev = v_curr.copy()
+            v_prev2 = v_prev
+            v_prev = v_curr
 
         return v_curr[:self.n_states]
 
@@ -379,33 +439,61 @@ class BlockEmtFloquetOperator(spla.LinearOperator):
         if self.method == DynamicIntegrationMethod.DaeTrapezoidal and d_trajectory is None:
             raise ValueError("Trapezoidal Floquet requires the captured derivative trajectory")
 
-        for i in range(1, len(self.trajectory)):
-            step_k = self.trajectory[i]
-            step_prev = self.trajectory[i - 1]
-            step_prev2 = self.trajectory[i - 2] if i > 1 else step_prev
+        n_workers = _floquet_num_threads(self.n_total)
+        chunk_size = max(8, 2 * n_workers)
+        j_chunk: list[sp.csc_matrix] = []
 
-            x_k = step_k[0] if isinstance(step_k, tuple) else step_k
-            x_prev = step_prev[0] if isinstance(step_prev, tuple) else step_prev
-            x_prev2 = step_prev2[0] if isinstance(step_prev2, tuple) else step_prev2
-            t_curr = t_trajectory[i] if t_trajectory is not None else (i * self.h)
-
-            if n_ev_params > 0:
-                ev_params = self.problem.def_event_params_fn(ev_params, float(t_curr))
-                full_params[:n_ev_params] = ev_params
-
-            d_prev = dx_dummy.copy()
-            if d_trajectory is not None:
-                d_prev[:self.n_states] = np.asarray(d_trajectory[i - 1], dtype=np.float64)[:self.n_states]
-            if self.method == DynamicIntegrationMethod.DaeTrapezoidal:
-                J_sparse = jac_evaluator(states=x_k, params=full_params, history=x_prev,
-                                         d_history=d_prev, h=self.h, history2=x_prev2)
-                self.mass_state_matrices.append(self.mass_state)
-                self.mass_derivative_matrices.append(self.mass_derivative)
+        def _flush_chunk(executor: Optional[concurrent.futures.ThreadPoolExecutor]) -> None:
+            if not j_chunk:
+                return
+            if executor is not None and len(j_chunk) > 1:
+                self.lu_solvers.extend(executor.map(spla.splu, j_chunk))
             else:
-                J_sparse = jac_evaluator(states=x_k, params=full_params, history=x_prev,
-                                         d_history=dx_dummy, h=self.h, history2=x_prev2)
+                for J_mat in j_chunk:
+                    self.lu_solvers.append(spla.splu(J_mat))
+            j_chunk.clear()
 
-            self.lu_solvers.append(spla.splu(J_sparse))
+        executor = (
+            concurrent.futures.ThreadPoolExecutor(max_workers=n_workers)
+            if n_workers > 1 else None
+        )
+        try:
+            for i in range(1, len(self.trajectory)):
+                step_k = self.trajectory[i]
+                step_prev = self.trajectory[i - 1]
+                step_prev2 = self.trajectory[i - 2] if i > 1 else step_prev
+
+                x_k = step_k[0] if isinstance(step_k, tuple) else step_k
+                x_prev = step_prev[0] if isinstance(step_prev, tuple) else step_prev
+                x_prev2 = step_prev2[0] if isinstance(step_prev2, tuple) else step_prev2
+                t_curr = t_trajectory[i] if t_trajectory is not None else (i * self.h)
+
+                if n_ev_params > 0:
+                    ev_params = self.problem.def_event_params_fn(ev_params, float(t_curr))
+                    full_params[:n_ev_params] = ev_params
+
+                d_prev = dx_dummy.copy()
+                if d_trajectory is not None:
+                    d_prev[:self.n_states] = np.asarray(d_trajectory[i - 1], dtype=np.float64)[:self.n_states]
+                if self.method == DynamicIntegrationMethod.DaeTrapezoidal:
+                    J_sparse = jac_evaluator(states=x_k, params=full_params, history=x_prev,
+                                             d_history=d_prev, h=self.h, history2=x_prev2)
+                    self.mass_state_matrices.append(self.mass_state)
+                    self.mass_derivative_matrices.append(self.mass_derivative)
+                else:
+                    J_sparse = jac_evaluator(states=x_k, params=full_params, history=x_prev,
+                                             d_history=dx_dummy, h=self.h, history2=x_prev2)
+
+                if executor is not None:
+                    j_chunk.append(J_sparse.copy())
+                    if len(j_chunk) >= chunk_size:
+                        _flush_chunk(executor)
+                else:
+                    self.lu_solvers.append(spla.splu(J_sparse))
+            _flush_chunk(executor)
+        finally:
+            if executor is not None:
+                executor.shutdown(wait=True)
 
     def _precompute_lu_factorizations(self)-> None:
         """
@@ -428,53 +516,80 @@ class BlockEmtFloquetOperator(spla.LinearOperator):
             # splu requires CSC format and caches the exact LU decomposition
             self.lu_solvers.append(spla.splu(J_aug))
 
-    def _matmat(self, X: Mat) -> Mat:
-        """
-        Applies the Monodromy operator to a dense block of vectors.
-
-        Args:
-            X: Matrix block of shape (n_states, p).
-
-        Returns:
-            Propagated block matrix of shape (n_states, p).
-        """
+    def _propagate_block(self, X: Mat) -> Mat:
+        """Propagate a column block (n_states, p_chunk) across all period steps."""
         p_cols = X.shape[1]
         X_curr = np.zeros((self.n_total, p_cols), dtype=X.dtype)
         X_curr[:self.n_states, :] = X[:self.n_states, :]
 
-        X_prev = X_curr.copy()
-        X_prev2 = X_curr.copy()
+        X_prev = X_curr
+        X_prev2 = X_curr
         # Scaled derivative history eta = h * delta(xdot), internal only.
-        eta_prev = self.h * (self.initial_tangent_derivative @ X)
-        rhs_block = np.zeros_like(X_curr)
+        eta_prev = np.asfortranarray(self.h * (self.initial_tangent_derivative @ X))
+        # Fortran-contiguous RHS avoids C->F copy inside SuperLU.solve on every step.
+        rhs_block = np.zeros((self.n_total, p_cols), dtype=X.dtype, order="F")
         valid_diff = np.flatnonzero(self.diff_base_indices >= 0)
         base_indices = self.diff_base_indices[valid_diff]
+        n_diff = self.n_diff
+        inv_h = 1.0 / self.h
+        two_inv_h = 2.0 * inv_h
+        is_trapezoidal = (self.method == DynamicIntegrationMethod.DaeTrapezoidal)
+        is_bdf2 = (self.method == DynamicIntegrationMethod.DaeBDF2)
+        is_identity_diff = (
+            len(valid_diff) == n_diff
+            and np.array_equal(valid_diff, base_indices)
+        )
 
-        for step_index, lu in enumerate(self.lu_solvers):
-            if self.method == DynamicIntegrationMethod.DaeBackEuler:
-                rhs_block[:self.n_states, :] = X_prev[:self.n_states, :] / self.h
-            elif self.method == DynamicIntegrationMethod.DaeBDF2:
-                rhs_block[:self.n_states, :] = (2.0 * X_prev[:self.n_states, :] - 0.5 * X_prev2[
-                    :self.n_states, :]) / self.h
-            elif self.method == DynamicIntegrationMethod.DaeTrapezoidal:
-                rhs_block[:, :] = (
-                    (2.0 / self.h) * (self.mass_state_matrices[step_index] @ X_prev[:self.n_states, :])
-                    + (1.0 / self.h) * (self.mass_derivative_matrices[step_index] @ eta_prev)
-                )
+        for lu in self.lu_solvers:
+            if is_trapezoidal:
+                if is_identity_diff:
+                    rhs_block[:n_diff, :] = two_inv_h * X_prev[:n_diff, :] + inv_h * eta_prev
+                else:
+                    rhs_block[:n_diff, :] = inv_h * eta_prev
+                    rhs_block[valid_diff, :] += two_inv_h * X_prev[base_indices, :]
+            elif is_bdf2:
+                rhs_block[:self.n_states, :] = (
+                    2.0 * X_prev[:self.n_states, :] - 0.5 * X_prev2[:self.n_states, :]
+                ) * inv_h
             else:
-                rhs_block[:self.n_states, :] = X_prev[:self.n_states, :] / self.h
+                rhs_block[:self.n_states, :] = X_prev[:self.n_states, :] * inv_h
 
             X_curr = lu.solve(rhs_block)
 
-            if self.method == DynamicIntegrationMethod.DaeTrapezoidal:
-                eta_prev[valid_diff, :] = 2.0 * (
-                    X_curr[base_indices, :] - X_prev[base_indices, :]
-                ) - eta_prev[valid_diff, :]
+            if is_trapezoidal:
+                if is_identity_diff:
+                    eta_prev = 2.0 * (X_curr[:n_diff, :] - X_prev[:n_diff, :]) - eta_prev
+                else:
+                    eta_prev[valid_diff, :] = 2.0 * (
+                        X_curr[base_indices, :] - X_prev[base_indices, :]
+                    ) - eta_prev[valid_diff, :]
 
-            X_prev2 = X_prev.copy()
-            X_prev = X_curr.copy()
+            X_prev2 = X_prev
+            X_prev = X_curr
 
         return X_curr[:self.n_states, :]
+
+    def _matmat(self, X: Mat) -> Mat:
+        """
+        Applies the Monodromy operator to a dense block of vectors.
+        Splits columns across threads when multiple CPU cores are available
+        (each column propagates independently across all time steps with a
+        single fork/join per matmat, since SuperLU.solve releases the GIL).
+        """
+        p_cols = X.shape[1]
+        max_workers = min(_floquet_num_threads(self.n_total), p_cols)
+        if max_workers <= 1 or p_cols <= 1:
+            return self._propagate_block(X)
+
+        # Balance columns per thread evenly so we never waste memory bandwidth
+        # on extra threads while stragglers process one extra column
+        # (e.g. p_cols=22, max_workers=16 -> cols_per_thread=2 -> 11 threads).
+        cols_per_thread = (p_cols + max_workers - 1) // max_workers
+        n_workers = (p_cols + cols_per_thread - 1) // cols_per_thread
+        chunks = np.array_split(X, n_workers, axis=1)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=n_workers) as executor:
+            results = list(executor.map(self._propagate_block, chunks))
+        return np.hstack(results)
 
     def _matvec(self, v0:Vec)-> Vec:
         """

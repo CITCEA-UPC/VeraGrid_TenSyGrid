@@ -315,7 +315,7 @@ def build_emt_options() -> EmtOptions:
         time_step=2.5e-5,
         simulation_time=1.0e-2,
         tolerance=1.0e-6,
-        solver_type=EmtSolverTypes.StructuralCompiled,
+        solver_type=EmtSolverTypes.StructuralAD,
         integration_method=DynamicIntegrationMethod.DaeTrapezoidal,
         initialization_method=EmtInitializationMethod.Explicit,
         problem_type=EmtProblemTypes.Multilinear,
