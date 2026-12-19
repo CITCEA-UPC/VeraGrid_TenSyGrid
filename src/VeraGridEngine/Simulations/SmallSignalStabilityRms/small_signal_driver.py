@@ -320,27 +320,13 @@ def _solve_reduced_pencil_eigenproblem(
 
     # Prefer shifts bounded away from both lambda=0 (structural slack-angle
     # mode) and common integer real poles to keep cond(A - sigma E_tilde) small.
-    # If all unregularized shifts fail (structurally singular algebraic block, e.g.
-    # an islanded/radial bus), retry once with a tiny 1e-9*I algebraic regularization
-    # and log a clear warning rather than falling back to O(N^3) dense QZ.
-    attempts: list[tuple[float, float]] = [
-        (0.37, 0.0),
-        (1.37, 0.0),
-        (-0.37, 0.0),
-        (0.01, 0.0),
-        (1.0e-4, 0.0),
-        (0.37, 1.0e-9),
-        (0.37, 1.0e-7),
-    ]
-    for sigma, reg in attempts:
+    # Never perturb A with reg*I here (that would shift differential modes);
+    # if all shifts fail, return None so the caller handles the singular pencil.
+    shift_candidates: list[float] = [0.37, 1.37, -0.37, 0.01, -1.73, 2.71]
+    best_norm = np.inf
+    for sigma in shift_candidates:
         try:
             A_sigma = (A_csc - sigma * E_tilde_csc).tocsc()
-            if reg > 0.0:
-                print(
-                    f"[RMS Pencil] WARNING: Singular algebraic Jacobian for N={n_total}, r={r} "
-                    f"(likely islanded bus); applying {reg:.0e}*I regularization"
-                )
-                A_sigma = (A_sigma + sp.eye(n_total, format="csc") * reg).tocsc()
             lu = spla.splu(A_sigma)
             Y_cand = np.empty((n_total, r), dtype=np.float64)
             for j0 in range(0, r, block_size):
@@ -350,10 +336,17 @@ def _solve_reduced_pencil_eigenproblem(
                 rhs[diff_rows[j0:j1], np.arange(bs)] = 1.0
                 Y_cand[:, j0:j1] = lu.solve(rhs)
             M_cand = E_small @ Y_cand
-            if np.all(np.isfinite(M_cand)):
+            if not np.all(np.isfinite(M_cand)):
+                continue
+            cand_norm = float(np.max(np.abs(M_cand))) if M_cand.size else 0.0
+            if cand_norm < best_norm:
+                best_norm = cand_norm
                 Y = Y_cand
                 M = M_cand
                 chosen_sigma = sigma
+            # Stop immediately once we have a well-conditioned shift (no pole
+            # sitting right on top of sigma).
+            if cand_norm <= 1.0e6:
                 break
         except Exception:
             continue
@@ -363,9 +356,21 @@ def _solve_reduced_pencil_eigenproblem(
 
     mu, u_L_raw, u_R = la.eig(M, left=True, right=True)
     mu_abs = np.abs(mu)
-    mu_max = float(np.max(mu_abs)) if mu_abs.size else 1.0
-    mu_tol = max(1.0e-12 * mu_max, 1.0e-10)
-    valid = np.isfinite(mu) & (mu_abs > mu_tol)
+    # Do NOT scale the infinite-mode cutoff by max(|mu|): a single finite pole
+    # close to sigma would inflate max(|mu|) and discard genuine finite modes.
+    # Instead, keep all modes with |mu| > 1e-8 (|lambda - sigma| < 1e8), reject
+    # |mu| <= 1e-12 (|lambda - sigma| >= 1e12), and validate the narrow band
+    # 1e-12 < |mu| <= 1e-8 via direct generalized-pencil residual.
+    valid = np.isfinite(mu) & (mu_abs > 1.0e-8)
+    borderline = np.where(np.isfinite(mu) & (mu_abs > 1.0e-12) & (mu_abs <= 1.0e-8))[0]
+    for idx in borderline:
+        lam_k = chosen_sigma + 1.0 / mu[idx]
+        v_k = Y @ u_R[:, idx]
+        Av = A_csc @ v_k
+        Ev = E_tilde_csc @ v_k
+        denom = float(np.linalg.norm(Av) + abs(lam_k) * np.linalg.norm(Ev))
+        if denom > 0.0 and float(np.linalg.norm(Av - lam_k * Ev)) / denom < 1.0e-4:
+            valid[idx] = True
 
     eigenvalues = chosen_sigma + 1.0 / mu[valid]
     v = Y @ u_R[:, valid]

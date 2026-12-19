@@ -203,13 +203,19 @@ def open_ssh_client(
             evict_ssh_client(host, port, username)
 
     client = paramiko.SSHClient()
+    try:
+        client.load_system_host_keys()
+    except Exception:
+        pass
     known_hosts_path = _ssh_dir() / "known_hosts"
     if known_hosts_path.exists():
         try:
             client.load_host_keys(str(known_hosts_path))
         except Exception:
             pass
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    # Reject unknown SSH host keys rather than blindly trusting them (prevents MITM
+    # attacks, especially before password-based setup).
+    client.set_missing_host_key_policy(paramiko.RejectPolicy())
 
     connect_kwargs: dict = {
         "hostname": host,
@@ -230,22 +236,43 @@ def open_ssh_client(
         connect_kwargs["look_for_keys"] = True
         connect_kwargs["allow_agent"] = True
 
-    client.connect(**connect_kwargs)
-    _save_host_key_to_known_hosts(host, int(port), client)
+    try:
+        client.connect(**connect_kwargs)
+    except paramiko.SSHException as exc:
+        if "not found in known_hosts" in str(exc).lower():
+            raise paramiko.SSHException(
+                f"Unknown SSH host key for {host}:{port}. Verify the server fingerprint "
+                f"and add it to ~/.ssh/known_hosts first (e.g. run 'ssh {username}@{host}' in a terminal)."
+            ) from exc
+        raise
 
     if password is None:
         transport = client.get_transport()
         if transport is not None:
             transport.set_keepalive(20)
+        duplicate_to_close = None
         with _SSH_POOL_LOCK:
-            old = _SSH_POOL.get(key)
-            _SSH_POOL[key] = client
-        if old is not None and old is not client:
+            existing = _SSH_POOL.get(key)
+            if existing is not None and existing is not client:
+                ex_t = existing.get_transport()
+                if ex_t is not None and ex_t.is_active():
+                    # Another thread published a healthy client first; reuse it
+                    # and close our duplicate instead of tearing down active I/O.
+                    chosen = existing
+                    duplicate_to_close = client
+                else:
+                    _SSH_POOL[key] = client
+                    chosen = client
+                    duplicate_to_close = existing
+            else:
+                _SSH_POOL[key] = client
+                chosen = client
+        if duplicate_to_close is not None:
             try:
-                old.close()
+                duplicate_to_close.close()
             except Exception:
                 pass
-        return _PooledSSHClient(key, client)  # type: ignore[return-value]
+        return _PooledSSHClient(key, chosen)  # type: ignore[return-value]
 
     return client
 

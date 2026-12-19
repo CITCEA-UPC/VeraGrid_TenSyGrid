@@ -21,10 +21,11 @@ bash src/TensyGridEngine/gui/start.sh
 | `src/TensyGridEngine/gui/cluster/ssh_manager.py` | Thread-safe persistent Paramiko SSH pool (`keepalive=20s`), `known_hosts` management, and one-time-password Ed25519 SSH key automation (`~/.ssh/id_ed25519_tensygrid`). |
 | `src/TensyGridEngine/gui/cluster/slurm_inspector.py` | Live `sinfo` / `squeue` inspection, native Slurm state parsing (`idle`, `mix`, `alloc`, `drain`/`down`), and Slurm-safe memory clamping. |
 | `src/TensyGridEngine/gui/cluster/remote_env.py` | Bootstraps and maintains `~/tensygrid_compss/.venv` on the cluster (Python 3.13.5 matching `module load compss/4.0.0`) and hash-based incremental code/grid sync. |
-| `src/TensyGridEngine/gui/cluster/compss_runner.py` | Dual execution engine (`submit_sbatch_job` for single-node Run Analysis; `submit_compss_job` for multi-node PyCOMPSs N-1), automatic node/master failover (`SBATCH_EXCLUDE`), live log tailing, remote prioritization, and Cluster Runs (`list`, `resume`, `load`, `delete`). |
+| `src/TensyGridEngine/gui/cluster/compss_runner.py` | Multi-engine cluster runner (`submit_sbatch_job` for single-node Run Analysis; `submit_slurm_array_batch` for native Slurm Job Array N-1 scans; `submit_compss_job` for optional multi-node PyCOMPSs), strict `#SBATCH` directive validation, live log tailing, remote prioritization, and Cluster Runs (`list`, `resume`, `load`, `delete`). |
+| `src/TensyGridEngine/run_contingency_array_worker.py` | Persistent Slurm Job Array / local N-1 worker: loads the `.veragrid` model once per worker, claims contingencies atomically via `mkdir` over NFS, calls `gc.collect()` + `malloc_trim(0)` between cases, and writes live `partial/<element_id>.json` for instant `Inspect`. |
 | `src/TensyGridEngine/compss_compat.py` | Runtime-aware PyCOMPSs adapter: uses real `pycompss.api` when `TENSYGRID_USE_COMPSS=1` inside COMPSs, or transparently delegates to `pycompss_dummies` locally. |
 | `src/TensyGridEngine/pycompss_dummies/` | Official BSC dummy package (same convention as `CITCEA-UPC/probabilistic_contingencies`) so local users never need `pycompss` installed. |
-| `src/TensyGridEngine/run_contingency_batch_compss.py` | Streaming parallel N-1 scanner with sliding concurrency window, live `progress.json`, `priority.json` queue reordering, and full per-case `partial/<element_id>.json` for instant `Inspect`. |
+| `src/TensyGridEngine/run_contingency_batch_compss.py` | Optional PyCOMPSs streaming parallel N-1 scanner (and shared contingency enumeration / single-contingency evaluator used by `run_contingency_array_worker.py`). |
 | `src/TensyGridEngine/PolynomialMatrixBuilder.py` | Dispatches symbolic equation chunks via `@compss_task` when `is_compss_active()` is True, falling back to local `ProcessPoolExecutor` otherwise. |
 
 ---
@@ -36,9 +37,11 @@ bash src/TensyGridEngine/gui/start.sh
    - `submit_sbatch_job` submits directly to Slurm in ~1–2 s, always running inside `~/tensygrid_compss/.venv/bin/python3`.
    - **Auto-sizing**: scales cores (4–30) based on grid file size and node availability when no specific node is pinned; if the user clicks **1 specific machine** (e.g. `psi`), it allocates the full node's idle CPUs and Slurm-allocatable RAM.
    - **All modes (`RMS + EMT + EMT_FAST`)**: submits all 3 jobs directly to Slurm (queued sequentially if 1 node is pinned, or in parallel across multiple nodes).
-2. **Parallel N-1 Contingency Scan → Multi-Node `enqueue_compss`**
-   - Uses `module load compss/4.0.0` with `--python_interpreter="$HOME/tensygrid_compss/.venv/bin/python3"` and `compss_entry.py` (using `importlib.import_module` to preserve spaces in grid filenames and worker task imports).
-   - Streams completed contingencies live to the *Contingencies* tab with `Inspect` (full eigenvalues/modes) and `⬆ Prioritize` (real-time queue promotion via `priority.json`).
+2. **Parallel N-1 Contingency Scan → Native Slurm Job Array (`submit_slurm_array_batch`)**
+   - The GUI's `Scan All N-1 (Cluster)` path calls `submit_slurm_array_batch`, launching persistent workers (`run_contingency_array_worker.py work-loop`) via `sbatch --array=1-W`.
+   - Each worker loads the grid and models once, claims pending contingencies atomically via `mkdir` over NFS, respects live `⬆ Prioritize` (`priority.json`), and streams full per-case results to `partial/<element_id>.json` for instant `Inspect`.
+   - Eliminates PyCOMPSs JVM/NIO startup overhead and wave barriers, and supports `Pause / Stop N-1` + `▶ Continue N-1` with accumulated wall time.
+   - An optional PyCOMPSs scanner (`run_contingency_batch_compss.py` via `submit_compss_job` / `enqueue_compss`) remains available for standalone COMPSs workflows.
 3. **Failover & Auto-Retry**
    - `poll_compss_job` monitors `squeue`/`sacct` and probes `compss-*.err` + `runtime.log` for infrastructure errors (`UnresolvedAddressException`, `InitNodeException`, `START_CMD_ERROR`, `NODE_FAIL`).
    - On node/master network failure, it cancels the stalled job (`scancel`), excludes the faulty node via `SBATCH_EXCLUDE`, and automatically retries (up to 2 times) on healthy nodes. Never retries Python/grid errors.

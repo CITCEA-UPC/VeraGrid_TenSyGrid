@@ -1101,12 +1101,29 @@
               <span class="node-legend-item"><span class="node-legend-dot" style="background:#f59e0b"></span>mix</span>
               <span class="node-legend-item"><span class="node-legend-dot" style="background:#f97316"></span>alloc</span>
               <span class="node-legend-item"><span class="node-legend-dot" style="background:#ef4444"></span>drain / down</span>
-              <span style="margin-left:auto;display:inline-flex;gap:6px">
+              <span style="margin-left:auto;display:inline-flex;gap:6px;align-items:center">
                 <button id="clear-excluded-btn" class="btn btn-secondary" style="padding:3px 8px;font-size:11px;display:none;border-color:#eab308;color:#854d0e" onclick="clearExcludedClusterNodes()">Clear Excluded</button>
                 <button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="autoSelectClusterNodes()">Auto</button>
+                <button id="run-analysis-help-btn" type="button" class="btn btn-secondary" style="width:22px;height:22px;padding:0;border-radius:999px;font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center" onclick="toggleRunAnalysisHelp()" title="Recommended cluster settings for Run Analysis">?</button>
                 <button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="selectAllAvailableNodes()">All Available</button>
                 <button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="clearSelectedNodes()">Clear</button>
               </span>
+            </div>
+            <div id="run-analysis-help-box" style="display:none;margin:8px 0 10px 0;padding:10px 12px;border-radius:7px;background:#ffffff;border:1px solid #cbd5e1;font-size:12px;line-height:1.5;color:#334155">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <strong style="color:#0f172a">Recommended Cluster Settings for Base Analysis</strong>
+                <button type="button" class="btn btn-secondary" style="padding:1px 7px;font-size:11px" onclick="toggleRunAnalysisHelp()">✕</button>
+              </div>
+              <ul style="margin:0 0 8px 18px;padding:0">
+                <li><strong>Single-node execution:</strong> Each base study (<code>RMS</code>, <code>EMT</code>, <code>EMT_FAST</code>) runs on <strong>1 node</strong> via Slurm <code>sbatch</code> (selecting <code>All modes</code> submits 3 jobs in parallel across up to 3 nodes).</li>
+                <li><strong>RMS:</strong> <code>4 cores</code> · <code>8 GB RAM</code> (~15–40 s on 118-bus).</li>
+                <li><strong>EMT / EMT_FAST:</strong> <code>8 cores</code> · <code>24 GB RAM</code> (~3 min on <code>dops-gpu1</code> for 118-bus <code>EMT_FAST</code>; above 16 cores DRAM bandwidth saturates).</li>
+                <li><strong>Tip:</strong> For <strong>N-1 Scans</strong> in Contingencies, use <code>1c / 3 GB</code> for RMS or <code>3c / 12 GB</code> for EMT/EMT_FAST (see <code>?</code> next to Auto in Contingencies).</li>
+              </ul>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <button type="button" class="btn btn-primary btn-sm" onclick="applyRecommendedRunAnalysis()">Apply Recommended Settings</button>
+                <span id="run-analysis-rec-hint" style="font-size:11px;color:var(--muted)"></span>
+              </div>
             </div>
             <div id="cluster-node-chips" class="node-chips"></div>
             <div id="cluster-jobs-info" style="margin-top:10px;font-size:12px;color:var(--muted)"></div>
@@ -1438,11 +1455,32 @@
                 <label style="display:inline-flex;align-items:center;gap:5px" title="CPU cores requested per contingency task (1 is optimal for RMS)">Cores / task
                   <input id="cont-cores-per-task" type="number" min="1" max="32" value="1" style="width:52px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px" oninput="updateContQueueSummary()">
                 </label>
-                <label style="display:inline-flex;align-items:center;gap:5px" title="RAM requested per contingency task (3 GB recommended for 118-bus RMS, 4–6 GB for EMT)">RAM / task (GB)
+                <label style="display:inline-flex;align-items:center;gap:5px" title="RAM requested per contingency task (3 GB recommended for 118-bus RMS, 12 GB for EMT / EMT_FAST)">RAM / task (GB)
                   <input id="cont-ram-per-task" type="number" min="1" max="64" value="3" style="width:52px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px" oninput="updateContQueueSummary()">
                 </label>
+                <span style="display:inline-flex;align-items:center;gap:4px;padding-left:8px;border-left:1px solid var(--border)">
+                  <input id="cont-auto-pct" type="number" min="10" max="100" step="5" value="50" style="width:50px;padding:3px 5px;border:1px solid var(--border);border-radius:5px;font-size:12px" title="Percentage of currently free cluster capacity to allocate">
+                  <span style="color:var(--muted)">%</span>
+                  <button id="cont-auto-btn" type="button" class="btn btn-secondary" style="padding:3px 10px;font-size:11px;font-weight:600" onclick="autoFillContClusterQueue()" title="Inspect free cluster CPUs &amp; RAM and set Max parallel tasks to this % of available slots">Auto</button>
+                  <button id="cont-queue-help-btn" type="button" class="btn btn-secondary" style="width:22px;height:22px;padding:0;border-radius:999px;font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center" onclick="toggleContQueueHelp()" title="How should I choose Cores/task vs Max parallel tasks?">?</button>
+                </span>
                 <span id="cont-cluster-total" style="font-weight:600;color:#004085"></span>
                 <span id="cont-cluster-active" style="color:var(--green);font-weight:600"></span>
+              </div>
+              <div id="cont-queue-help-box" style="display:none;margin-top:10px;padding:10px 12px;border-radius:7px;background:#ffffff;border:1px solid #cbd5e1;font-size:12px;line-height:1.5;color:#334155">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                  <strong style="color:#0f172a">How to maximize N-1 Cluster Throughput (Amdahl's Law)</strong>
+                  <button type="button" class="btn btn-secondary" style="padding:1px 7px;font-size:11px" onclick="toggleContQueueHelp()">✕</button>
+                </div>
+                <ul style="margin:0 0 8px 18px;padding:0">
+                  <li><strong>RMS (CPU-bound, low RAM):</strong> Use <code>1 core / task</code> · <strong>3 GB RAM</strong> × many parallel workers — scales ~100% linearly across all free cores.</li>
+                  <li><strong>EMT / EMT_FAST (RAM-bound, ~5 GB peak):</strong> Use <code>3 cores / task</code> · <strong>12 GB RAM</strong> — fits <strong>2 tasks per <code>dops-b*</code> node</strong> (6c / 24 GB = 100% CPU used, zero OOMs) and subdivides <code>cetus</code>, <code>dops-gpu1</code> and <code>psi</code> cleanly while accelerating SuperLU/BIRAM per task.</li>
+                  <li><strong>Comparing Base vs N-1 times:</strong> <em>Run Analysis</em> uses 8 cores for fast single-case latency, while <em>N-1 Scan</em> maximizes total cluster throughput. Compare <strong>Wall Time</strong> vs <strong>Sum of Cases</strong> for the real speedup.</li>
+                </ul>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                  <button type="button" class="btn btn-primary btn-sm" onclick="applyRecommendedContQueue()">Apply Recommended (Auto 50%)</button>
+                  <span id="cont-queue-rec-hint" style="font-size:11px;color:var(--muted)"></span>
+                </div>
               </div>
             </div>
           </div>
@@ -1731,6 +1769,21 @@
         document.getElementById('after-contingency-card').style.display = 'none';
         document.getElementById('contingency-recommendations-card').style.display = 'none';
         document.getElementById('after-element-label').textContent = '';
+
+        // Hide stale N-1 batch table if it belongs to a different study or grid
+        if (!_batchPollTimer && lastBatchData) {
+          const curStudy = (data.study || 'RMS').toUpperCase();
+          const batchStudy = (lastBatchData.study || 'RMS').toUpperCase();
+          const normGrid = s => (s || '').replace(/\.veragrid$/i, '').trim().toLowerCase();
+          const curGrid = normGrid(data.grid_filename || data.grid_name);
+          const batchGrid = normGrid(lastBatchData.grid_filename || lastBatchData.grid_name);
+          if (curStudy !== batchStudy || (curGrid && batchGrid && curGrid !== batchGrid)) {
+            const batchCard = document.getElementById('batch-n1-card');
+            if (batchCard) batchCard.style.display = 'none';
+            lastBatchData = null;
+            inspectedElementId = null;
+          }
+        }
       } catch (e) {
         console.error('Error loading result:', e);
         showToast('Error loading result: ' + e.message, 'error');
@@ -2948,31 +3001,51 @@
       }
     }
 
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function displayContingencyResults() {
       const before = contingencyBeforeData;
       const after = contingencyAfterData;
 
-      // Update Before panel (already visible, but refresh in case currentData changed)
-      document.getElementById('before-status').innerHTML = renderStatusCard(before);
+      // Update Before panel (handle missing baseline gracefully, e.g. fresh page from Cluster Runs)
+      const beforeStatusEl = document.getElementById('before-status');
+      if (before) {
+        beforeStatusEl.innerHTML = renderStatusCard(before);
+      } else {
+        beforeStatusEl.innerHTML = '<div class="empty-state" style="padding:18px"><div class="empty-state-text">No base-case result loaded. Open the matching base case from Precomputed Results to compare before/after.</div></div>';
+      }
 
-      // Show After panel
+      // Show After panel; prefer the inspected contingency's own metadata over the single-contingency dropdown
       const afterCard = document.getElementById('after-contingency-card');
       afterCard.style.display = 'block';
-      const type = document.getElementById('contingency-type').value;
-      const element = document.getElementById('contingency-element').value;
-      document.getElementById('after-element-label').textContent = `${type} ${element}`;
+      const fallbackType = document.getElementById('contingency-type')?.value || '';
+      const fallbackElement = document.getElementById('contingency-element')?.value || '';
+      const afterType = (after && after.contingency_type) ? after.contingency_type : fallbackType;
+      const afterElem = (after && (after.element_name || after.element_id)) ? (after.element_name || after.element_id) : fallbackElement;
+      document.getElementById('after-element-label').textContent = `${afterType} ${afterElem}`.trim();
       document.getElementById('after-status').innerHTML = renderStatusCard(after);
 
       // Render eigenvalue canvases
       setTimeout(() => {
-        renderEigenvalues(before.eigenvalues || [], 'eig-canvas-before', { level: 1 }, _unstableThreshold(before));
+        if (before) {
+          renderEigenvalues(before.eigenvalues || [], 'eig-canvas-before', { level: 1 }, _unstableThreshold(before));
+        }
         renderEigenvalues(after.eigenvalues || [], 'eig-canvas-after', { level: 1 }, _unstableThreshold(after));
       }, 50);
 
       // Show recommendations
       const recsCard = document.getElementById('contingency-recommendations-card');
       recsCard.style.display = 'block';
-      document.getElementById('contingency-recommendations').innerHTML = generateRecommendations(before, after);
+      document.getElementById('contingency-recommendations').innerHTML = before
+        ? generateRecommendations(before, after)
+        : '<div style="font-size:12px;color:var(--muted)">Load the matching base case to see before/after comparison recommendations.</div>';
     }
 
     function renderStatusCard(data) {
@@ -3233,6 +3306,128 @@
       if (totalEl) {
         totalEl.textContent = `→ Max ${q.max_parallel} parallel · ${q.max_parallel * q.cores_per_task} cores · ${q.max_parallel * q.ram_per_task_gb} GB RAM`;
       }
+    }
+
+    async function autoFillContClusterQueue() {
+      const btn = document.getElementById('cont-auto-btn');
+      const pctInput = document.getElementById('cont-auto-pct');
+      const pct = Math.max(10, Math.min(100, parseInt(pctInput?.value || '50', 10) || 50));
+      if (pctInput) pctInput.value = pct;
+      const cfg = getClusterConfig();
+      if (!cfg.username) {
+        showToast('Enter cluster username first to inspect free nodes', 'warn');
+        return;
+      }
+      const origTxt = btn ? btn.textContent : 'Auto';
+      if (btn) { btn.disabled = true; btn.textContent = '…'; }
+      try {
+        // Refresh live node availability from Slurm
+        await connectAndInspectCluster();
+        const excludedSet = new Set((lastClusterNodesData && lastClusterNodesData.excluded_nodes) || []);
+        const nodes = ((lastClusterNodesData && lastClusterNodesData.nodes) || [])
+          .filter(n => n.available && !excludedSet.has(n.name));
+        if (!nodes.length) {
+          showToast('No available cluster nodes found right now', 'warn');
+          return;
+        }
+        const q = getContQueueConfig();
+        const coresPerTask = Math.max(1, q.cores_per_task);
+        const ramPerTaskGb = Math.max(1, q.ram_per_task_gb);
+        let totalFreeSlots = 0;
+        let totalFreeCpus = 0;
+        let totalFreeRamGb = 0;
+        for (const n of nodes) {
+          const freeCpus = Math.max(0, (n.cpus_total || 0) - (n.cpus_alloc || 0));
+          const freeRamGb = Math.max(0, ((n.memory_mb || 0) - (n.memory_alloc_mb || 0)) / 1024);
+          totalFreeCpus += freeCpus;
+          totalFreeRamGb += freeRamGb;
+          const byCpu = Math.floor(freeCpus / coresPerTask);
+          const byRam = Math.floor(freeRamGb / ramPerTaskGb);
+          totalFreeSlots += Math.min(byCpu, byRam);
+        }
+        if (totalFreeSlots <= 0) {
+          showToast(`No free slots fit ${coresPerTask}c / ${ramPerTaskGb} GB right now`, 'warn');
+          return;
+        }
+        const target = Math.max(1, Math.min(128, Math.floor((totalFreeSlots * pct) / 100)));
+        const maxParEl = document.getElementById('cont-max-parallel');
+        if (maxParEl) maxParEl.value = target;
+        updateContQueueSummary();
+        showToast(`Auto (${pct}% of ${totalFreeSlots} free slots · ${totalFreeCpus} CPUs / ${Math.round(totalFreeRamGb)} GB free) → ${target} parallel tasks`, 'success');
+      } catch (e) {
+        showToast('Auto-size error: ' + (e.message || e), 'error');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = origTxt; }
+      }
+    }
+
+    function toggleRunAnalysisHelp() {
+      const box = document.getElementById('run-analysis-help-box');
+      if (!box) return;
+      const show = box.style.display === 'none' || !box.style.display;
+      box.style.display = show ? 'block' : 'none';
+      if (show) {
+        const st = String(document.getElementById('study-select')?.value || 'RMS').toUpperCase();
+        const isAll = (st === 'ALL');
+        const isRms = (st === 'RMS');
+        const machines = isAll ? 3 : 1;
+        const cores = isRms ? 4 : 8;
+        const ramPerCore = isRms ? 2 : 3;
+        const hint = document.getElementById('run-analysis-rec-hint');
+        if (hint) {
+          hint.textContent = `Selected study: ${st} → ${machines} machine(s), ${cores} cores/machine, ${ramPerCore} GB/core (${cores * ramPerCore} GB/machine).`;
+        }
+      }
+    }
+
+    function applyRecommendedRunAnalysis() {
+      const st = String(document.getElementById('study-select')?.value || 'RMS').toUpperCase();
+      const isAll = (st === 'ALL');
+      const isRms = (st === 'RMS');
+      const machines = isAll ? 3 : 1;
+      const cores = isRms ? 4 : 8;
+      const ramPerCore = isRms ? 2 : 3;
+      const mEl = document.getElementById('cluster-max-machines');
+      const cEl = document.getElementById('cluster-cores');
+      const rEl = document.getElementById('cluster-ram-per-core');
+      if (mEl) mEl.value = machines;
+      if (cEl) cEl.value = cores;
+      if (rEl) rEl.value = ramPerCore;
+      recalcClusterRam();
+      autoSelectClusterNodes(true);
+      const box = document.getElementById('run-analysis-help-box');
+      if (box) box.style.display = 'none';
+      showToast(`Recommended (${st}): ${machines} machine(s) · ${cores} cores · ${cores * ramPerCore} GB RAM`, 'success');
+    }
+
+    function toggleContQueueHelp() {
+      const box = document.getElementById('cont-queue-help-box');
+      if (!box) return;
+      const show = box.style.display === 'none' || !box.style.display;
+      box.style.display = show ? 'block' : 'none';
+      if (show) {
+        const rawStudy = (currentData && currentData.study) || (lastBatchData && lastBatchData.study) || document.getElementById('study-select')?.value || 'RMS';
+        const isEmt = /EMT/i.test(String(rawStudy));
+        const hint = document.getElementById('cont-queue-rec-hint');
+        if (hint) {
+          hint.textContent = `Detected study: ${isEmt ? rawStudy : 'RMS'} → sets ${isEmt ? '3 cores/task, 12 GB RAM/task' : '1 core/task, 3 GB RAM/task'}, and 50% of free cluster slots.`;
+        }
+      }
+    }
+
+    async function applyRecommendedContQueue() {
+      const rawStudy = (currentData && currentData.study) || (lastBatchData && lastBatchData.study) || document.getElementById('study-select')?.value || 'RMS';
+      const isEmt = /EMT/i.test(String(rawStudy));
+      const coresEl = document.getElementById('cont-cores-per-task');
+      const ramEl = document.getElementById('cont-ram-per-task');
+      const pctEl = document.getElementById('cont-auto-pct');
+      if (coresEl) coresEl.value = isEmt ? 3 : 1;
+      if (ramEl) ramEl.value = isEmt ? 12 : 3;
+      if (pctEl) pctEl.value = 50;
+      updateContQueueSummary();
+      await autoFillContClusterQueue();
+      const box = document.getElementById('cont-queue-help-box');
+      if (box) box.style.display = 'none';
     }
 
     function updateContClusterStrip(activeNodelist = '') {
@@ -3752,10 +3947,10 @@
         `;
       }).join('');
 
-      const updatedAt = new Date().toLocaleTimeString();
+      const updatedAt = escapeHtml(new Date().toLocaleTimeString());
       if (data.user_jobs && data.user_jobs.length > 0) {
         jobsInfo.innerHTML = '<strong>Active Slurm jobs:</strong> ' + data.user_jobs
-          .map(j => `#${j.job_id} ${j.name} (${j.state}, ${j.nodes}n, ${j.time})`).join(' · ') +
+          .map(j => `#${escapeHtml(j.job_id)} ${escapeHtml(j.name)} (${escapeHtml(j.state)}, ${escapeHtml(j.nodes)}n, ${escapeHtml(j.time)})`).join(' · ') +
           ` <span style="float:right">Auto-refresh 10s · updated ${updatedAt}</span>`;
       } else {
         jobsInfo.innerHTML = `No active Slurm jobs for this user. <span style="float:right">Auto-refresh 10s · updated ${updatedAt}</span>`;
@@ -3856,38 +4051,48 @@
                 ? `<span style="${stateBadgeStyle};background:rgba(22,163,74,0.12);color:var(--green)">COMPLETED</span>`
                 : (r.slurm_state === 'FAILED'
                   ? `<span style="${stateBadgeStyle};background:rgba(227,0,26,0.12);color:var(--red)">FAILED</span>`
-                  : `<span style="${stateBadgeStyle};background:#f1f5f9;color:var(--muted)">${r.slurm_state}</span>`)));
-          const when = r.modified ? new Date(r.modified * 1000).toLocaleString() : '';
-          const kindLabel = (r.kind === 'contingency_batch' || r.kind === 'contingency_array') ? 'N-1 Scan' : (r.kind === 'contingency' ? 'Contingency' : 'Analysis');
+                  : `<span style="${stateBadgeStyle};background:#f1f5f9;color:var(--muted)">${escapeHtml(r.slurm_state)}</span>`)));
+          const when = escapeHtml(r.modified ? new Date(r.modified * 1000).toLocaleString() : '');
+          const isN1Batch = (r.kind === 'contingency_batch' || r.kind === 'contingency_array');
+          const isSingleCont = (r.kind === 'contingency');
+          const kindPillStyle = 'display:inline-flex;align-items:center;justify-content:center;width:88px;min-width:88px;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;letter-spacing:0.2px;box-sizing:border-box;white-space:nowrap';
+          const kindPill = isN1Batch
+            ? `<span style="${kindPillStyle};background:#1e293b;color:#f8fafc;border:1px solid #0f172a">⚡ N-1 SCAN</span>`
+            : (isSingleCont
+              ? `<span style="${kindPillStyle};background:#e2e8f0;color:#1e293b;border:1px solid #94a3b8">SINGLE N-1</span>`
+              : `<span style="${kindPillStyle};background:#f8fafc;color:#475569;border:1px solid #cbd5e1">ANALYSIS</span>`);
           const dlBadge = r.already_downloaded
             ? '<span style="font-size:11px;color:var(--green);margin-left:6px">✓ Downloaded</span>'
             : (r.tensygrid_name ? '<span style="font-size:11px;color:#d97706;margin-left:6px">Pending download</span>' : '');
-          let rowClick = '';
+          const safeRunId = escapeHtml(r.run_id);
+          const safeTitle = escapeHtml(r.grid_filename || r.run_id);
+          const safeJobId = r.job_id ? `<span style="font-size:11px;color:var(--muted)">#${escapeHtml(r.job_id)}</span>` : '';
+          let rowAction = '';
           let rowHint = '';
           if (isActive) {
-            rowClick = `onclick="resumeClusterRun('${r.run_id}')"`;
+            rowAction = 'resume';
             rowHint = 'Click to resume live tracking';
           } else if (r.tensygrid_name || r.has_batch_json) {
-            rowClick = `onclick="loadClusterRun('${r.run_id}')"`;
+            rowAction = 'load';
             rowHint = r.has_batch_json ? 'Click to open N-1 table' : (r.already_downloaded ? 'Click to open result' : 'Click to download & open');
           }
           const resumeSlot = isActive
-            ? `<button class="btn btn-primary btn-sm" style="width:74px;justify-content:center" onclick="event.stopPropagation(); resumeClusterRun('${r.run_id}')">Resume</button>`
+            ? `<button class="btn btn-primary btn-sm" style="width:74px;justify-content:center" data-run-action="resume" data-run-id="${safeRunId}">Resume</button>`
             : `<span style="display:inline-block;width:74px"></span>`;
-          const actionBtns = `${resumeSlot}<button class="btn btn-danger btn-sm" onclick="event.stopPropagation(); deleteClusterRun('${r.run_id}')">Delete</button>`;
+          const actionBtns = `${resumeSlot}<button class="btn btn-danger btn-sm" data-run-action="delete" data-run-id="${safeRunId}">Delete</button>`;
           const tBadge = timePill(r.elapsed_seconds, r.slurm_time);
           return `
-            <div class="result-item" ${rowClick} title="${rowHint}" style="cursor:${rowClick ? 'pointer' : 'default'}">
+            <div class="result-item" data-row-action="${rowAction}" data-run-id="${safeRunId}" title="${escapeHtml(rowHint)}" style="cursor:${rowAction ? 'pointer' : 'default'}">
               <div class="result-info">
                 <div class="result-name" style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
-                  <span>${r.grid_filename || r.run_id}</span>
-                  <span style="font-size:11px;font-weight:600;color:var(--muted);padding:1px 6px;border-radius:4px;background:#f1f5f9">${kindLabel}</span>
-                  ${r.job_id ? `<span style="font-size:11px;color:var(--muted)">#${r.job_id}</span>` : ''}${dlBadge}
+                  <span>${safeTitle}</span>
+                  ${safeJobId}${dlBadge}
                 </div>
-                <div class="result-meta">${r.run_id} · ${when}</div>
+                <div class="result-meta">${safeRunId} · ${when}</div>
               </div>
               <div class="result-actions">
                 ${tBadge}
+                ${kindPill}
                 ${studyBadge(r.study_type)}
                 ${statePill}
                 ${actionBtns}
@@ -3895,8 +4100,24 @@
             </div>
           `;
         }).join('');
+        list.onclick = (ev) => {
+          const btn = ev.target.closest('button[data-run-action]');
+          if (btn) {
+            ev.stopPropagation();
+            const rid = btn.dataset.runId;
+            if (btn.dataset.runAction === 'resume') resumeClusterRun(rid);
+            else if (btn.dataset.runAction === 'delete') deleteClusterRun(rid);
+            return;
+          }
+          const row = ev.target.closest('.result-item[data-row-action]');
+          if (row && row.dataset.rowAction) {
+            const rid = row.dataset.runId;
+            if (row.dataset.rowAction === 'resume') resumeClusterRun(rid);
+            else if (row.dataset.rowAction === 'load') loadClusterRun(rid);
+          }
+        };
       } catch (e) {
-        list.innerHTML = `<div class="empty-state"><div class="empty-state-text">Error loading cluster runs: ${e.message}</div></div>`;
+        list.innerHTML = `<div class="empty-state"><div class="empty-state-text">Error loading cluster runs: ${escapeHtml(e.message)}</div></div>`;
       } finally {
         list.style.opacity = '';
         if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = 'Refresh'; }
@@ -3985,14 +4206,21 @@
       }
     }
 
-    function autoSelectClusterNodes() {
+    function autoSelectClusterNodes(preserveRequested = false) {
       if (!lastClusterNodesData) return;
       userClearedSelection = false;
       selectedClusterNodes.clear();
       const maxM = Math.max(1, parseInt(document.getElementById('cluster-max-machines').value, 10) || 5);
+      const reqCores = Math.max(1, parseInt(document.getElementById('cluster-cores')?.value || '1', 10) || 1);
+      const reqRamMb = Math.max(1, parseInt(document.getElementById('cluster-ram')?.value || '2', 10) || 2) * 1024;
       const excludedSet = new Set(lastClusterNodesData.excluded_nodes || []);
       const eligible = (lastClusterNodesData.nodes || []).filter(n => n.available && !excludedSet.has(n.name));
-      const preferred = eligible.filter(n => n.fits_request);
+      const fitsNow = n => {
+        const freeCpus = Math.max(0, (n.cpus_total || 0) - (n.cpus_alloc || 0));
+        const freeRamMb = Math.max(0, (n.memory_mb || 0) - (n.memory_alloc_mb || 0));
+        return freeCpus >= reqCores && freeRamMb >= reqRamMb;
+      };
+      const preferred = eligible.filter(fitsNow);
       const pool = (preferred.length > 0 ? preferred : eligible).sort((a, b) => {
         const aB = a.name.startsWith('dops-b') ? 0 : 1;
         const bB = b.name.startsWith('dops-b') ? 0 : 1;
@@ -4000,7 +4228,9 @@
         return a.name.localeCompare(b.name);
       });
       pool.slice(0, maxM).forEach(n => selectedClusterNodes.add(n.name));
-      syncResourcesToSelectedNodes();
+      if (!preserveRequested || preferred.length === 0) {
+        syncResourcesToSelectedNodes();
+      }
       saveClusterConfig();
       renderClusterNodes(lastClusterNodesData, true);
     }
@@ -4222,7 +4452,7 @@
 
     async function inspectBatchContingency(elementId) {
       const lbl = document.getElementById('after-element-label');
-      if (lbl) lbl.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span>Loading ${elementId}…`;
+      if (lbl) lbl.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span>Loading ${escapeHtml(elementId)}…`;
       showToast(`Loading contingency ${elementId}…`, 'info', 1800);
       try {
         const res = await fetch(`/api/contingency-batch/detail/${encodeURIComponent(elementId)}`);
@@ -4278,10 +4508,27 @@
     }
 
     let _lastBatchMode = 'cluster';
+    let _lastBatchGrid = '';
+    let _lastBatchStudy = '';
 
     async function runBatchContingencies(resumePrevious = false, targetMode = null) {
-      if (!currentData) {
-        showToast('No baseline data available', 'warn');
+      let gridFilename =
+        (currentData && (currentData.grid_filename || currentData.grid_name)) ||
+        (lastBatchData && (lastBatchData.grid_filename || lastBatchData.grid_name || lastBatchData.grid)) ||
+        _lastBatchGrid ||
+        document.getElementById('grid-select')?.value || '';
+      gridFilename = String(gridFilename).trim().split('/').pop();
+      if (gridFilename && !gridFilename.includes('.')) {
+        gridFilename += '.veragrid';
+      }
+      const rawStudy =
+        (currentData && currentData.study) ||
+        (lastBatchData && lastBatchData.study) ||
+        _lastBatchStudy ||
+        document.getElementById('study-select')?.value || 'RMS';
+      const studyType = (String(rawStudy).toUpperCase() === 'ALL') ? 'RMS' : rawStudy;
+      if (!gridFilename) {
+        showToast('No baseline grid selected — open a result or select a grid first', 'warn');
         return;
       }
       const mode = targetMode || (resumePrevious ? _lastBatchMode : (currentExecutionMode || 'local'));
@@ -4323,8 +4570,8 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            grid_filename: currentData.grid_name,
-            study_type: currentData.study || 'RMS',
+            grid_filename: gridFilename,
+            study_type: studyType,
             types: ['generator', 'line', 'transformer'],
             resume_previous: Boolean(resumePrevious),
             ...qCfg,
@@ -4453,7 +4700,13 @@
         if (st.status === 'running') {
           setBatchN1UiState('running');
           const logPre = document.getElementById('batch-n1-log');
-          const hasLiveRows = Boolean(st.progress && ((st.progress.completed_count || 0) > 0 || (st.progress.running_count || 0) > 0));
+          const hasLiveRows = Boolean(
+            st.progress && (
+              (st.progress.completed_count || 0) > 0 ||
+              (st.progress.running_count || 0) > 0 ||
+              (st.progress.running_items || []).length > 0
+            )
+          );
           if (logPre) {
             if (hasLiveRows) {
               logPre.style.display = 'none';
@@ -4526,6 +4779,9 @@
 
     function renderBatchN1Results(data) {
       lastBatchData = data;
+      const _g = data.grid_filename || data.grid_name || data.grid;
+      if (_g) _lastBatchGrid = _g;
+      if (data.study) _lastBatchStudy = data.study;
       const card = document.getElementById('batch-n1-card');
       const meta = document.getElementById('batch-n1-meta');
       const summary = document.getElementById('batch-n1-summary');
@@ -4551,7 +4807,20 @@
       meta.textContent = `${data.study} · ${data.compss_active ? 'PyCOMPSs' : 'Local'} · ${doneCount}/${total} (${pct}%) · Workers: ${workers}`;
 
       const errCount = data.error_count ?? (data.contingencies || []).filter(c => c.status === 'ERROR').length;
-      const elapsedFmt = formatDuration(data.elapsed_seconds ?? 0) || '0.0s';
+      const logPreEl = document.getElementById('batch-n1-log');
+      if (logPreEl && (doneCount > 0 || runningItems.length > 0)) {
+        logPreEl.style.display = 'none';
+      }
+      const wallSec = typeof data.elapsed_seconds === 'number' && isFinite(data.elapsed_seconds) ? data.elapsed_seconds : 0;
+      const elapsedFmt = formatDuration(wallSec) || '0.0 s';
+      const sumCasesSec = (data.contingencies || []).reduce(
+        (acc, c) => acc + (typeof c.elapsed_seconds === 'number' && isFinite(c.elapsed_seconds) ? c.elapsed_seconds : 0),
+        0
+      );
+      const sumCasesFmt = formatDuration(sumCasesSec) || '0.0 s';
+      const speedupTip = (wallSec > 0 && sumCasesSec > 0)
+        ? ` (${(sumCasesSec / wallSec).toFixed(1)}× effective speedup)`
+        : '';
       summary.innerHTML = `
         <div class="cluster-stat"><strong>${doneCount}/${total}</strong> Completed</div>
         <div class="cluster-stat" style="border-color:var(--red);color:var(--red)"><strong>${data.unstable_count ?? 0}</strong> Unstable</div>
@@ -4560,7 +4829,8 @@
         <div class="cluster-stat" style="border-color:#94a3b8;color:${errCount > 0 ? '#9a3412' : 'var(--muted)'}"><strong>${errCount}</strong> Convergence Errors</div>
         <div class="cluster-stat" style="border-color:var(--blue);color:#004085"><strong>${runningItems.length}</strong> Running</div>
         <div class="cluster-stat"><strong>${queuedItems.length}</strong> Queued</div>
-        <div class="cluster-stat" style="background:#f1f5f9;border-color:#cbd5e1;color:#0f172a"><strong>⏱ ${elapsedFmt}</strong> Elapsed</div>
+        <div class="cluster-stat" style="background:#f1f5f9;border-color:#cbd5e1;color:#0f172a" title="Wall-clock time since N-1 scan started computing"><strong>⏱ ${elapsedFmt}</strong> Wall Time</div>
+        <div class="cluster-stat" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a" title="Sum of individual durations of all completed contingencies${speedupTip}"><strong>Σ ${sumCasesFmt}</strong> Sum of Cases</div>
       `;
 
       const matchesFilter = (type, status) => {
@@ -4584,20 +4854,27 @@
           if (/division by zero/i.test(raw)) return 'Bus isolated (div by 0)';
           return raw.length > 28 ? raw.slice(0, 27) + '…' : raw;
         })();
+        const safeEid = escapeHtml(c.element_id);
+        const safeName = escapeHtml(c.element_name);
+        const safeType = escapeHtml(c.contingency_type);
+        const safeStatus = escapeHtml(c.status);
+        const safeWorker = escapeHtml(c.worker || '—');
+        const safeErr = escapeHtml(c.error || '');
+        const safeShortErr = escapeHtml(shortErr);
         const actionBtn = c.status !== 'ERROR'
-          ? `<button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="inspectBatchContingency('${c.element_id}')">Inspect</button>`
-          : `<span style="font-size:11px;color:var(--red)" title="${(c.error || '').replace(/"/g, '&quot;')}">${shortErr}</span>`;
+          ? `<button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" data-inspect-id="${safeEid}">Inspect</button>`
+          : `<span style="font-size:11px;color:var(--red)" title="${safeErr}">${safeShortErr}</span>`;
         const rowCls = inspectedElementId === c.element_id ? ' class="inspected-row"' : '';
         rows.push(`
-          <tr${rowCls} title="${(c.error || '').replace(/"/g, '&quot;')}">
-            <td style="color:var(--muted);font-variant-numeric:tabular-nums">${c.id != null ? '#' + c.id : '—'}</td>
-            <td><strong style="color:${badgeColor}">${c.status}</strong></td>
-            <td>${c.contingency_type}</td>
-            <td>${c.element_name} <span style="color:var(--muted);font-size:11px">(${c.element_id})</span></td>
-            <td>${marginTxt}</td>
-            <td>${dampTxt}</td>
-            <td>${c.worker || '—'}</td>
-            <td style="font-variant-numeric:tabular-nums"><strong>${c.elapsed_seconds != null ? formatDuration(c.elapsed_seconds) : '—'}</strong></td>
+          <tr${rowCls} title="${safeErr}">
+            <td style="color:var(--muted);font-variant-numeric:tabular-nums">${c.id != null ? '#' + escapeHtml(c.id) : '—'}</td>
+            <td><strong style="color:${badgeColor}">${safeStatus}</strong></td>
+            <td>${safeType}</td>
+            <td>${safeName} <span style="color:var(--muted);font-size:11px">(${safeEid})</span></td>
+            <td>${escapeHtml(marginTxt)}</td>
+            <td>${escapeHtml(dampTxt)}</td>
+            <td>${safeWorker}</td>
+            <td style="font-variant-numeric:tabular-nums"><strong>${c.elapsed_seconds != null ? escapeHtml(formatDuration(c.elapsed_seconds)) : '—'}</strong></td>
             <td>${actionBtn}</td>
           </tr>
         `);
@@ -4608,11 +4885,11 @@
         if (!matchesFilter(it.contingency_type, 'RUNNING')) return;
         rows.push(`
           <tr style="background:rgba(0,123,255,0.05)">
-            <td style="color:var(--muted);font-variant-numeric:tabular-nums">${it.id != null ? '#' + it.id : '—'}</td>
+            <td style="color:var(--muted);font-variant-numeric:tabular-nums">${it.id != null ? '#' + escapeHtml(it.id) : '—'}</td>
             <td><strong style="color:var(--blue);display:inline-flex;align-items:center;gap:5px"><span class="spinner" style="width:11px;height:11px;border-width:2px"></span>RUNNING</strong></td>
-            <td>${it.contingency_type}</td>
-            <td>${it.element_name} <span style="color:var(--muted);font-size:11px">(${it.element_id})</span></td>
-            <td>—</td><td>—</td><td>${it.worker || 'active'}</td><td>…</td>
+            <td>${escapeHtml(it.contingency_type)}</td>
+            <td>${escapeHtml(it.element_name)} <span style="color:var(--muted);font-size:11px">(${escapeHtml(it.element_id)})</span></td>
+            <td>—</td><td>—</td><td>${escapeHtml(it.worker || 'active')}</td><td>…</td>
             <td><span style="font-size:11px;color:var(--blue);display:inline-flex;align-items:center;gap:5px"><span class="spinner" style="width:11px;height:11px;border-width:2px"></span>Computing</span></td>
           </tr>
         `);
@@ -4623,18 +4900,19 @@
       sortedQueued.forEach(it => {
         if (!matchesFilter(it.contingency_type, 'QUEUED')) return;
         const isPrio = prioSet.has(it.element_id);
+        const safeEid = escapeHtml(it.element_id);
         const stHtml = isPrio
           ? `<strong style="color:#d97706">★ PRIORITY</strong>`
           : `<span style="color:var(--muted)">QUEUED</span>`;
         const btnHtml = isPrio
           ? `<span style="font-size:11px;color:#d97706">Next up</span>`
-          : `<button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="prioritizeContingency('${it.element_id}')">⬆ Prioritize</button>`;
+          : `<button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" data-prio-id="${safeEid}">⬆ Prioritize</button>`;
         rows.push(`
           <tr style="opacity:${isPrio ? '1' : '0.78'}">
-            <td style="color:var(--muted);font-variant-numeric:tabular-nums">${it.id != null ? '#' + it.id : '—'}</td>
+            <td style="color:var(--muted);font-variant-numeric:tabular-nums">${it.id != null ? '#' + escapeHtml(it.id) : '—'}</td>
             <td>${stHtml}</td>
-            <td>${it.contingency_type}</td>
-            <td>${it.element_name} <span style="color:var(--muted);font-size:11px">(${it.element_id})</span></td>
+            <td>${escapeHtml(it.contingency_type)}</td>
+            <td>${escapeHtml(it.element_name)} <span style="color:var(--muted);font-size:11px">(${safeEid})</span></td>
             <td>—</td><td>—</td><td>—</td><td>—</td>
             <td>${btnHtml}</td>
           </tr>
@@ -4642,6 +4920,17 @@
       });
 
       tbody.innerHTML = rows.join('') || '<tr><td colspan="9" style="text-align:center;color:var(--muted)">No contingencies match the selected filter.</td></tr>';
+      tbody.onclick = (ev) => {
+        const inspectBtn = ev.target.closest('button[data-inspect-id]');
+        if (inspectBtn) {
+          inspectBatchContingency(inspectBtn.dataset.inspectId);
+          return;
+        }
+        const prioBtn = ev.target.closest('button[data-prio-id]');
+        if (prioBtn) {
+          prioritizeContingency(prioBtn.dataset.prioId);
+        }
+      };
     }
 
     // On page load, check if a analysis or contingency was already running

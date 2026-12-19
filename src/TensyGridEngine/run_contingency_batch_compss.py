@@ -197,6 +197,8 @@ def evaluate_single_contingency(
         elapsed = round(time.perf_counter() - t0, 3)
 
         # Write full detail JSON for instant "Inspect" in GUI
+        detail_written = False
+        detail_error = None
         if partial_dir_str:
             try:
                 pdir = Path(partial_dir_str)
@@ -239,8 +241,9 @@ def evaluate_single_contingency(
                 dst = pdir / f"{element_id}.json"
                 tmp.write_text(json.dumps(detail_payload), encoding="utf-8")
                 tmp.replace(dst)
-            except Exception:
-                pass
+                detail_written = True
+            except Exception as write_exc:
+                detail_error = f"Failed to persist detail JSON: {write_exc}"
 
         return {
             "contingency_type": contingency_type,
@@ -253,8 +256,8 @@ def evaluate_single_contingency(
             "n_eigenvalues": len(eigenvalues),
             "elapsed_seconds": elapsed,
             "worker": worker,
-            "has_detail": bool(partial_dir_str),
-            "error": None,
+            "has_detail": detail_written,
+            "error": detail_error,
         }
     except Exception as exc:
         err_summary = {
@@ -501,13 +504,28 @@ def main() -> None:
             return None
 
     # Resume support: preload completed (non-ERROR) partial/<element_id>.json files
-    # so paused scans continue without recomputing completed cases.
+    # restricted strictly to the current grid, study, and selected element IDs.
+    valid_eids = {it["element_id"] for it in all_items}
     completed_by_id: dict[str, dict[str, Any]] = {}
     for pfile in sorted(partial_dir.glob("*.json")):
+        try:
+            raw_meta = json.loads(pfile.read_text(encoding="utf-8"))
+        except Exception:
+            raw_meta = None
+        if not isinstance(raw_meta, dict):
+            continue
+        if (raw_meta.get("grid_name") and raw_meta.get("grid_name") != args.grid) or (
+            raw_meta.get("study") and raw_meta.get("study") != args.study
+        ):
+            continue
         rec = _load_partial_summary(pfile)
-        if rec and rec["status"] != "ERROR" and rec["element_id"] not in completed_by_id:
+        if not rec:
+            continue
+        if rec["element_id"] not in valid_eids:
+            continue
+        if rec["status"] != "ERROR" and rec["element_id"] not in completed_by_id:
             completed_by_id[rec["element_id"]] = rec
-        elif rec and rec["status"] == "ERROR":
+        elif rec["status"] == "ERROR":
             try:
                 pfile.unlink(missing_ok=True)
             except Exception:
@@ -552,7 +570,11 @@ def main() -> None:
         # True continuous sliding window: as soon as ANY worker finishes ANY task
         # and atomically writes partial/<eid>.json, we immediately collect its future
         # and dispatch the next pending/prioritized contingency (zero wave barrier!).
+        # If no partial file appears for an extended interval (e.g. shared-FS write
+        # failure or worker termination), fall back to compss_wait_on on the oldest
+        # in-flight future so the coordinator never polls forever.
         in_flight: dict[str, tuple[dict[str, str], Any]] = {}
+        last_activity = time.monotonic()
         while pending or in_flight:
             dispatched = False
             priority_ids = _read_priority_list(priority_file)
@@ -587,11 +609,34 @@ def main() -> None:
                 if (partial_dir / f"{eid}.json").exists():
                     finished_eids.append(eid)
 
+            idle_s = time.monotonic() - last_activity
+            fallback_timeout = 10.0 if not pending else 60.0
+            if not finished_eids and idle_s >= fallback_timeout:
+                # Observe runtime completion directly on the oldest in-flight future
+                finished_eids.append(next(iter(in_flight.keys())))
+
             if finished_eids:
                 for eid in finished_eids:
-                    _, fut = in_flight.pop(eid)
-                    res = compss_wait_on(fut)
+                    it_meta, fut = in_flight.pop(eid)
+                    try:
+                        res = compss_wait_on(fut)
+                    except Exception as wait_exc:
+                        res = {
+                            "contingency_type": it_meta.get("contingency_type", ""),
+                            "element_id": eid,
+                            "element_name": it_meta.get("element_name", eid),
+                            "status": "ERROR",
+                            "stable": False,
+                            "margin": None,
+                            "worst_damping": None,
+                            "n_eigenvalues": 0,
+                            "elapsed_seconds": None,
+                            "worker": "compss",
+                            "has_detail": False,
+                            "error": f"COMPSs task failed: {wait_exc}",
+                        }
                     completed_by_id[res["element_id"]] = res
+                last_activity = time.monotonic()
                 _publish([pair[0] for pair in in_flight.values()])
             else:
                 time.sleep(0.5)

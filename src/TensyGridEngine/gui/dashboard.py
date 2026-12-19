@@ -108,6 +108,7 @@ VENV_PYTHON = _find_venv_python()
 
 _running_process: Optional[subprocess.Popen] = None
 _running_remote_job: Optional[RemoteJob] = None
+_running_remote_jobs: dict[str, RemoteJob] = {}
 _local_grid: Optional[str] = None
 _local_study: Optional[str] = None
 _remote_grid: Optional[str] = None
@@ -605,6 +606,7 @@ async def cluster_resume_run(req: ClusterRunActionRequest):
             _last_batch_remote_job = job
             _batch_info = job.label
         else:
+            _running_remote_jobs[job.job_id] = job
             _running_remote_job = job
             _remote_grid = job.grid_filename
             _remote_study = job.study_type
@@ -680,9 +682,16 @@ async def cluster_gos_xml(cfg: ClusterConfigPayload):
 async def _start_single_run(request: RunRequest) -> dict:
     global _running_process, _running_remote_job, _local_grid, _local_study, _remote_grid, _remote_study, _running_logs
 
-    grid_path = GRIDS_DIR / request.grid_filename
+    clean_grid_name = Path(request.grid_filename).name
+    grid_path = GRIDS_DIR / clean_grid_name
+    if not grid_path.exists() and not clean_grid_name.endswith(".veragrid"):
+        alt = GRIDS_DIR / f"{clean_grid_name}.veragrid"
+        if alt.exists():
+            clean_grid_name = alt.name
+            grid_path = alt
     if not grid_path.exists():
-        raise HTTPException(status_code=404, detail="Grid file not found")
+        raise HTTPException(status_code=404, detail=f"Grid file not found: {request.grid_filename}")
+    request.grid_filename = clean_grid_name
 
     study_type = request.study_type.upper()
     if study_type not in STUDY_TYPES:
@@ -720,6 +729,7 @@ async def _start_single_run(request: RunRequest) -> dict:
                 auto_scale_cores=True,
                 notify_email=cfg.notify_email,
             )
+            _running_remote_jobs[job.job_id] = job
             _running_remote_job = job
             _remote_grid = request.grid_filename
             _remote_study = study_type
@@ -809,9 +819,16 @@ async def run_simulation(request: RunRequest):
 @app.post("/api/run-all-modes")
 async def run_all_modes(request: RunBatchModesRequest):
     global _running_remote_job, _remote_grid, _remote_study
-    grid_path = GRIDS_DIR / request.grid_filename
+    clean_grid_name = Path(request.grid_filename).name
+    grid_path = GRIDS_DIR / clean_grid_name
+    if not grid_path.exists() and not clean_grid_name.endswith(".veragrid"):
+        alt = GRIDS_DIR / f"{clean_grid_name}.veragrid"
+        if alt.exists():
+            clean_grid_name = alt.name
+            grid_path = alt
     if not grid_path.exists():
-        raise HTTPException(status_code=404, detail="Grid file not found")
+        raise HTTPException(status_code=404, detail=f"Grid file not found: {request.grid_filename}")
+    request.grid_filename = clean_grid_name
     valid_studies = [s.upper() for s in request.study_types if s.upper() in STUDY_TYPES]
     if not valid_studies:
         raise HTTPException(status_code=400, detail="No valid study types provided")
@@ -846,6 +863,7 @@ async def run_all_modes(request: RunBatchModesRequest):
                 notify_email=cfg.notify_email,
             )
             submitted.append({"study": st, "job_id": job.job_id, **meta})
+            _running_remote_jobs[job.job_id] = job
             if idx == 0:
                 _running_remote_job = job
                 _remote_grid = request.grid_filename
@@ -890,31 +908,62 @@ async def clear_run_queue():
 async def get_status():
     global _running_process, _running_remote_job, _local_grid, _local_study, _remote_grid, _remote_study, _running_logs
 
-    # 1. Poll Cluster slot independently
-    cluster_state: dict = {"status": "idle", "mode": "cluster", "grid": None, "study": None}
-    if _running_remote_job is not None:
-        try:
-            res = await asyncio.to_thread(poll_compss_job, _running_remote_job, PRECOMPUTED_DIR)
-            res["mode"] = "cluster"
-            res["grid"] = res.get("grid") or _remote_grid
-            res["study"] = _remote_study
-            new_job = res.pop("new_job", None)
-            if new_job is not None:
-                _running_remote_job = new_job
-            elif res["status"] in ("completed", "failed"):
-                _running_remote_job = None
-                _remote_grid = None
-                _remote_study = None
-            cluster_state = res
-        except Exception as exc:
-            cluster_state = {
-                "status": "running",
-                "mode": "cluster",
-                "grid": _remote_grid,
-                "study": _remote_study,
-                "job_id": _running_remote_job.job_id,
-                "slurm_state": f"SSH retry: {exc}",
-            }
+    # 1. Poll ALL active Cluster simulation jobs independently (so All-modes
+    #    and concurrent submissions are all polled, auto-downloaded, and cancellable)
+    cluster_state: dict = {"status": "idle", "mode": "cluster", "grid": None, "study": None, "jobs": [], "active_count": 0}
+    if _running_remote_jobs:
+        polled_jobs: list[dict] = []
+        primary_running: Optional[dict] = None
+        last_finished: Optional[dict] = None
+        for jid, job in list(_running_remote_jobs.items()):
+            try:
+                res = await asyncio.to_thread(poll_compss_job, job, PRECOMPUTED_DIR)
+                res["mode"] = "cluster"
+                res["grid"] = res.get("grid") or job.grid_filename
+                res["study"] = job.study_type
+                res["job_id"] = res.get("job_id") or job.job_id
+                new_job = res.pop("new_job", None)
+                if new_job is not None:
+                    _running_remote_jobs.pop(jid, None)
+                    _running_remote_jobs[new_job.job_id] = new_job
+                    if _running_remote_job is job:
+                        _running_remote_job = new_job
+                elif res["status"] in ("completed", "failed"):
+                    _running_remote_jobs.pop(jid, None)
+                    last_finished = res
+                else:
+                    if primary_running is None:
+                        primary_running = res
+                polled_jobs.append(res)
+            except Exception as exc:
+                err_res = {
+                    "status": "running",
+                    "mode": "cluster",
+                    "grid": job.grid_filename,
+                    "study": job.study_type,
+                    "job_id": job.job_id,
+                    "slurm_state": f"SSH retry: {exc}",
+                }
+                if primary_running is None:
+                    primary_running = err_res
+                polled_jobs.append(err_res)
+
+        if _running_remote_jobs:
+            first_active = next(iter(_running_remote_jobs.values()))
+            _running_remote_job = first_active
+            _remote_grid = first_active.grid_filename
+            _remote_study = first_active.study_type
+        else:
+            _running_remote_job = None
+            _remote_grid = None
+            _remote_study = None
+
+        chosen = primary_running or last_finished or cluster_state
+        cluster_state = {
+            **chosen,
+            "jobs": polled_jobs,
+            "active_count": len(_running_remote_jobs),
+        }
 
     # 2. Poll Local slot independently
     local_state: dict = {"status": "idle", "mode": "local", "grid": None, "study": None}
@@ -979,14 +1028,15 @@ async def cancel_simulation(mode: Optional[str] = None):
     global _running_process, _running_remote_job, _local_grid, _local_study, _remote_grid, _remote_study, _running_logs
 
     cancelled = []
-    if mode in (None, "cluster") and _running_remote_job is not None:
-        job = _running_remote_job
-        grid = _remote_grid
+    if mode in (None, "cluster") and _running_remote_jobs:
+        jobs_to_cancel = list(_running_remote_jobs.values())
+        _running_remote_jobs.clear()
         _running_remote_job = None
         _remote_grid = None
         _remote_study = None
-        await asyncio.to_thread(cancel_compss_job, job)
-        cancelled.append({"mode": "cluster", "grid": grid, "job_id": job.job_id})
+        for job in jobs_to_cancel:
+            await asyncio.to_thread(cancel_compss_job, job)
+            cancelled.append({"mode": "cluster", "grid": job.grid_filename, "study": job.study_type, "job_id": job.job_id})
 
     if mode in (None, "local") and _running_process is not None and _running_process.poll() is None:
         _running_process.terminate()
@@ -1058,9 +1108,16 @@ async def run_contingency(request: ContingencyRequest):
             detail=f"Contingency already running: {_contingency_info}"
         )
 
-    grid_path = GRIDS_DIR / request.grid_filename
+    clean_grid_name = Path(request.grid_filename).name
+    grid_path = GRIDS_DIR / clean_grid_name
+    if not grid_path.exists() and not clean_grid_name.endswith(".veragrid"):
+        alt = GRIDS_DIR / f"{clean_grid_name}.veragrid"
+        if alt.exists():
+            clean_grid_name = alt.name
+            grid_path = alt
     if not grid_path.exists():
-        raise HTTPException(status_code=404, detail="Grid file not found")
+        raise HTTPException(status_code=404, detail=f"Grid file not found: {request.grid_filename}")
+    request.grid_filename = clean_grid_name
 
     study_type = request.study_type.upper()
     if study_type not in STUDY_TYPES:
@@ -1330,9 +1387,16 @@ async def run_contingency_batch(request: BatchContingencyRequest):
     if local_alive or _batch_remote_job is not None:
         raise HTTPException(status_code=409, detail=f"Batch N-1 scan already running: {_batch_info}")
 
-    grid_path = GRIDS_DIR / request.grid_filename
+    clean_grid_name = Path(request.grid_filename).name
+    grid_path = GRIDS_DIR / clean_grid_name
+    if not grid_path.exists() and not clean_grid_name.endswith(".veragrid"):
+        alt = GRIDS_DIR / f"{clean_grid_name}.veragrid"
+        if alt.exists():
+            clean_grid_name = alt.name
+            grid_path = alt
     if not grid_path.exists():
-        raise HTTPException(status_code=404, detail="Grid file not found")
+        raise HTTPException(status_code=404, detail=f"Grid file not found: {request.grid_filename}")
+    request.grid_filename = clean_grid_name
 
     study_type = request.study_type.upper()
     if study_type not in STUDY_TYPES:
@@ -1506,12 +1570,20 @@ async def get_contingency_batch_status():
         _batch_local_procs = []
         info = _batch_info
         _batch_info = None
+        total_cases = int(progress_data.get("total_contingencies", progress_data.get("total", 0))) if progress_data is not None else 0
+        done_cases = int(progress_data.get("completed_count", 0)) if progress_data is not None else 0
+        all_done = progress_data is not None and (total_cases == 0 or done_cases >= total_cases)
         return {
-            "status": "completed" if progress_data is not None else "failed",
+            "status": "completed" if all_done else "failed",
             "mode": "local",
             "info": info,
             "data": progress_data,
-            "stderr": "" if progress_data is not None else "Local N-1 workers exited without results",
+            "stderr": (
+                "" if all_done else (
+                    f"Local N-1 workers exited before finishing all queued cases ({done_cases}/{total_cases} completed). Click 'Continue N-1' to resume."
+                    if progress_data is not None else "Local N-1 workers exited without results"
+                )
+            ),
         }
 
     if _batch_process is None:
@@ -1724,4 +1796,8 @@ async def clear_contingency_batch():
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8550)
+    # Bind to loopback by default so SSH-backed cluster endpoints are not exposed
+    # on the local network unless explicitly opted in via TENSYGRID_HOST.
+    _host = os.environ.get("TENSYGRID_HOST", "127.0.0.1")
+    _port = int(os.environ.get("TENSYGRID_PORT", "8550"))
+    uvicorn.run(app, host=_host, port=_port)

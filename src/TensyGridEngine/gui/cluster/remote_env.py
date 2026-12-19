@@ -282,20 +282,20 @@ def ensure_remote_env(
                 raise RuntimeError(f"Error sincronitzant el codi al clúster: {(err or out)[-1000:]}")
             code_synced = True
 
-        # 3. Sync requested grid file if needed
+        # 3. Sync requested grid file if needed (compare SHA-256 content hash, not size)
         grid_synced = False
         if grid_filename:
             local_grid = project_root / "Grids_and_profiles" / "grids" / grid_filename
             if not local_grid.exists():
                 raise FileNotFoundError(f"Fitxer de xarxa no trobat: {local_grid}")
-            local_size = local_grid.stat().st_size
+            local_sha = hashlib.sha256(local_grid.read_bytes()).hexdigest()
             remote_grid = f"{remote_grids}/{grid_filename}"
-            _, rsize_out, _ = run_remote_command(
+            _, rsha_out, _ = run_remote_command(
                 client,
-                f"stat -c '%s' {shlex.quote(remote_grid)} 2>/dev/null || echo -1",
-                timeout=10,
+                f"sha256sum {shlex.quote(remote_grid)} 2>/dev/null | awk '{{print $1}}'",
+                timeout=15,
             )
-            if rsize_out.strip() != str(local_size):
+            if rsha_out.strip() != local_sha:
                 sftp = client.open_sftp()
                 try:
                     sftp.put(str(local_grid), remote_grid)

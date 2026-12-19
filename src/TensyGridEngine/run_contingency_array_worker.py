@@ -18,6 +18,8 @@ Slurm scheduling via ``sbatch --array=1-N%MAX_PARALLEL -c CORES --mem=RAMG``.
 from __future__ import annotations
 
 import argparse
+import ctypes
+import gc
 import json
 import os
 import re
@@ -101,14 +103,40 @@ def cmd_init(args: argparse.Namespace) -> None:
         {"id": idx + 1, **it}
         for idx, it in enumerate(raw_items)
     ]
+    valid_eids = {it["element_id"] for it in items}
 
-    # Preserve completed (non-ERROR) partial results on resume; clear claims for unfinished/errored
+    # Only preserve prev_elapsed and cached partials if the existing queue.json
+    # matches the exact same grid and study (prevent cross-grid/cross-study reuse).
+    prev_elapsed = 0.0
+    same_study = False
+    qfile = run_dir / "queue.json"
+    if qfile.exists():
+        try:
+            old_q = json.loads(qfile.read_text(encoding="utf-8"))
+            same_study = (
+                old_q.get("grid_name") == args.grid
+                and old_q.get("study") == args.study
+            )
+            if same_study:
+                old_start = float(old_q.get("t_start", 0.0))
+                old_prev = float(old_q.get("prev_elapsed", 0.0))
+                pfiles = list(partial_dir.glob("*.json"))
+                last_t = max((p.stat().st_mtime for p in pfiles), default=old_start)
+                prev_elapsed = old_prev + max(0.0, last_t - old_start)
+        except Exception:
+            same_study = False
+            prev_elapsed = 0.0
+
+    # Preserve completed (non-ERROR) partial results belonging to this grid/study/queue
     done_ids: set[str] = set()
     for pfile in partial_dir.glob("*.json"):
         try:
             d = json.loads(pfile.read_text(encoding="utf-8"))
             eid = d.get("element_id")
-            if eid and d.get("status") != "ERROR":
+            p_grid = d.get("grid_name")
+            p_study = d.get("study")
+            meta_ok = same_study and (not p_grid or p_grid == args.grid) and (not p_study or p_study == args.study)
+            if meta_ok and eid in valid_eids and d.get("status") != "ERROR":
                 done_ids.add(eid)
             else:
                 pfile.unlink(missing_ok=True)
@@ -130,19 +158,6 @@ def cmd_init(args: argparse.Namespace) -> None:
             os.mkdir(claims_dir / eid)
         except FileExistsError:
             pass
-
-    prev_elapsed = 0.0
-    qfile = run_dir / "queue.json"
-    if qfile.exists():
-        try:
-            old_q = json.loads(qfile.read_text(encoding="utf-8"))
-            old_start = float(old_q.get("t_start", 0.0))
-            old_prev = float(old_q.get("prev_elapsed", 0.0))
-            pfiles = list(partial_dir.glob("*.json"))
-            last_t = max((p.stat().st_mtime for p in pfiles), default=old_start)
-            prev_elapsed = old_prev + max(0.0, last_t - old_start)
-        except Exception:
-            prev_elapsed = 0.0
 
     queue_payload = {
         "grid_name": args.grid,
@@ -557,6 +572,7 @@ def cmd_work_loop(args: argparse.Namespace) -> None:
         except Exception:
             pass
 
+        res = None
         try:
             res = _evaluate_on_loaded_grid(
                 grid,
@@ -573,8 +589,16 @@ def cmd_work_loop(args: argparse.Namespace) -> None:
                 f"{res.get('status')} margin={res.get('margin')} elapsed={res.get('elapsed_seconds')}s"
             )
         finally:
+            res = None
             try:
                 run_marker.unlink(missing_ok=True)
+            except Exception:
+                pass
+            # Reclaim Python + SuperLU C heap pages immediately so persistent
+            # EMT/EMT_FAST workers do not accumulate RSS across contingencies.
+            gc.collect()
+            try:
+                ctypes.CDLL("libc.so.6").malloc_trim(0)
             except Exception:
                 pass
 

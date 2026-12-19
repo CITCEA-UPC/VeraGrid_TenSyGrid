@@ -6,6 +6,7 @@ import json
 import re
 import shlex
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -13,6 +14,36 @@ from typing import Any, Optional
 from .remote_env import MODULE_INIT_SNIPPET, REMOTE_BASE_DIR_NAME, ensure_remote_env
 from .slurm_inspector import compute_safe_node_memory_mb, inspect_cluster
 from .ssh_manager import open_ssh_client, run_remote_command
+
+
+_SAFE_PARTITION_RE = re.compile(r"^[A-Za-z0-9_.,-]+$")
+_SAFE_NODE_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_SAFE_JOB_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_SAFE_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+
+def _validate_slurm_directive(value: str, pattern: re.Pattern[str], field_name: str) -> str:
+    """Validate a single-line Slurm #SBATCH directive value against newline/shell injection."""
+    clean = (value or "").strip()
+    if any(ch in value for ch in ("\r", "\n", "\x00")) or not pattern.match(clean):
+        raise ValueError(f"Invalid Slurm {field_name}: {value!r}")
+    return clean
+
+
+def _validate_slurm_node_list(nodes: Optional[list[str]], field_name: str = "node") -> list[str]:
+    result: list[str] = []
+    for n in nodes or []:
+        if not n or not n.strip():
+            continue
+        result.append(_validate_slurm_directive(n, _SAFE_NODE_RE, field_name))
+    return result
+
+
+def _validate_slurm_email(email: str) -> str:
+    clean = (email or "").strip()
+    if not clean:
+        return ""
+    return _validate_slurm_directive(clean, _SAFE_EMAIL_RE, "notify_email")
 
 
 # Session-level excluded nodes per cluster host (populated automatically on node/network failures)
@@ -93,7 +124,9 @@ def _slurm_job_name(grid_filename: str, study_type: str, kind: str, suffix: str 
         base = f"{bus_tag}_{mode_tag}_BASE"
     else:
         base = f"{bus_tag}_{mode_tag}_N-1"
-    return f"{base}_{suffix}" if suffix else base
+    raw = f"{base}_{suffix}" if suffix else base
+    sanitized = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("_")[:64]
+    return _validate_slurm_directive(sanitized or "TG_JOB", _SAFE_JOB_NAME_RE, "job_name")
 
 
 def _parse_slurm_job_id(output: str) -> Optional[str]:
@@ -280,11 +313,15 @@ def submit_compss_job(
         grid_filename=grid_filename,
     )
 
-    merged_excluded = sorted(set(get_excluded_nodes(host)) | set(excluded_nodes or []))
+    partition = _validate_slurm_directive(partition, _SAFE_PARTITION_RE, "partition")
+    merged_excluded = sorted(
+        set(_validate_slurm_node_list(get_excluded_nodes(host), "excluded_node"))
+        | set(_validate_slurm_node_list(excluded_nodes, "excluded_node"))
+    )
     excl_set = set(merged_excluded)
     clean_selected = [
-        n.strip() for n in (selected_nodes or [])
-        if n and n.strip() and n.strip() not in excl_set
+        n for n in _validate_slurm_node_list(selected_nodes, "selected_node")
+        if n not in excl_set
     ]
 
     num_nodes, safe_ram_mb, ram_note = _select_node_count(
@@ -303,7 +340,7 @@ def submit_compss_job(
     remote_base = env_info["remote_base"]
     remote_venv = env_info["remote_venv"]
     remote_app = env_info["remote_app"]
-    stamp = f"{kind}_{int(time.time())}_a{attempt}"
+    stamp = f"{kind}_{int(time.time())}_{uuid.uuid4().hex[:6]}_a{attempt}"
     run_dir = reuse_run_dir if reuse_run_dir else f"{remote_base}/runs/{stamp}"
     remote_script = f"{remote_app}/src/TensyGridEngine/{script_rel_path}"
     result_json_remote = f"{run_dir}/{result_json_name}" if result_json_name else None
@@ -758,15 +795,35 @@ def _poll_slurm_array_job(job: RemoteJob) -> dict[str, Any]:
             progress_data["completed_count"] = len(progress_data["contingencies"])
             progress_data["error_count"] = sum(1 for c in progress_data["contingencies"] if c.get("status") == "ERROR")
 
+        total_cases = int(progress_data.get("total_contingencies", progress_data.get("total", 0))) if progress_data is not None else 0
+        done_cases = int(progress_data.get("completed_count", 0)) if progress_data is not None else 0
+        all_done = progress_data is not None and (total_cases == 0 or done_cases >= total_cases)
+
+        if all_done:
+            final_status = "completed"
+            final_slurm_state = "COMPLETED"
+            final_stderr = ""
+        elif progress_data is not None:
+            final_status = "failed"
+            final_slurm_state = "INCOMPLETE"
+            final_stderr = (
+                f"Slurm array exited before finishing all queued cases "
+                f"({done_cases}/{total_cases} completed). Click 'Continue N-1' to resume."
+            )
+        else:
+            final_status = "failed"
+            final_slurm_state = "FAILED"
+            final_stderr = "Slurm array finished without queue.json"
+
         return {
-            "status": "completed" if progress_data is not None else "failed",
+            "status": final_status,
             "mode": "cluster",
-            "slurm_state": "COMPLETED" if progress_data is not None else "FAILED",
+            "slurm_state": final_slurm_state,
             "job_id": job.job_id,
             "data": progress_data,
             "grid": job.grid_filename,
             "info": job.label,
-            "stderr": "" if progress_data is not None else "Slurm array finished without queue.json",
+            "stderr": final_stderr,
         }
     finally:
         try:
@@ -1089,16 +1146,22 @@ def submit_sbatch_job(
         project_root=project_root,
         grid_filename=grid_filename,
     )
-    merged_excluded = sorted(set(get_excluded_nodes(host)) | set(excluded_nodes or []))
+    partition = _validate_slurm_directive(partition, _SAFE_PARTITION_RE, "partition")
+    clean_email = _validate_slurm_email(notify_email)
+    merged_excluded = sorted(
+        set(_validate_slurm_node_list(get_excluded_nodes(host), "excluded_node"))
+        | set(_validate_slurm_node_list(excluded_nodes, "excluded_node"))
+    )
     excl_set = set(merged_excluded)
     clean_selected = [
-        n.strip() for n in (selected_nodes or [])
-        if n and n.strip() and n.strip() not in excl_set
+        n for n in _validate_slurm_node_list(selected_nodes, "selected_node")
+        if n not in excl_set
     ]
 
     chosen_cores = max(1, min(int(cores_per_node), 30))
     safe_ram_mb = max(2048, int(ram_gb) * 1024)
     ram_note = None
+    all_partition_nodes: list[str] = []
     try:
         info = inspect_cluster(
             host=host,
@@ -1110,6 +1173,7 @@ def submit_sbatch_job(
         )
         safe_ram_mb = info["summary"]["effective_ram_mb"]
         ram_note = info["summary"]["ram_adjustment_note"]
+        all_partition_nodes = [n["name"] for n in info["nodes"] if n.get("name")]
         eligible_nodes = [n for n in info["nodes"] if n["name"] not in excl_set]
         if len(clean_selected) == 1:
             # User explicitly picked a single node (e.g. psi): use all idle CPUs and allocatable RAM minus 2 GB headroom
@@ -1137,7 +1201,7 @@ def submit_sbatch_job(
     remote_base = env_info["remote_base"]
     remote_venv = env_info["remote_venv"]
     remote_app = env_info["remote_app"]
-    stamp = f"{kind}_{int(time.time())}_sbatch"
+    stamp = f"{kind}_{int(time.time())}_{uuid.uuid4().hex[:6]}_sbatch"
     run_dir = f"{remote_base}/runs/{stamp}"
     remote_script = f"{remote_app}/src/TensyGridEngine/{script_rel_path}"
     result_json_remote = f"{run_dir}/{result_json_name}" if result_json_name else None
@@ -1155,9 +1219,24 @@ def submit_sbatch_job(
         suffix = str(script_args[2]).strip()
     job_name = _slurm_job_name(grid_filename, study_type, kind, suffix=suffix)
 
-    nodelist_line = f"#SBATCH --nodelist={clean_selected[0]}\n" if len(clean_selected) == 1 else ""
-    exclude_line = f"#SBATCH --exclude={','.join(merged_excluded)}\n" if merged_excluded else ""
-    clean_email = (notify_email or "").strip()
+    # Constrain scheduling to the user's selected node(s):
+    # - 1 node selected: pin directly via --nodelist=<node>
+    # - >1 nodes selected: exclude all other partition nodes so Slurm picks from the pool
+    #   (or fall back to --nodelist=<first> if partition inspection was unavailable)
+    effective_excluded = list(merged_excluded)
+    nodelist_line = ""
+    if len(clean_selected) == 1:
+        nodelist_line = f"#SBATCH --nodelist={clean_selected[0]}\n"
+    elif len(clean_selected) > 1:
+        if all_partition_nodes:
+            sel_set = set(clean_selected)
+            unselected = _validate_slurm_node_list(
+                [n for n in all_partition_nodes if n not in sel_set], "excluded_node"
+            )
+            effective_excluded = sorted(set(effective_excluded) | set(unselected))
+        else:
+            nodelist_line = f"#SBATCH --nodelist={clean_selected[0]}\n"
+    exclude_line = f"#SBATCH --exclude={','.join(effective_excluded)}\n" if effective_excluded else ""
     mail_lines = (
         f"#SBATCH --mail-type=END,FAIL\n#SBATCH --mail-user={clean_email}\n"
         if clean_email else ""
@@ -1184,8 +1263,9 @@ def submit_sbatch_job(
         "export PYTHONUNBUFFERED=1\n"
         "export MPLBACKEND=Agg\n"
         "export QT_QPA_PLATFORM=offscreen\n"
-        f"export OMP_NUM_THREADS={int(chosen_cores)}\n"
-        f"export OPENBLAS_NUM_THREADS={int(chosen_cores)}\n"
+        f"export OMP_NUM_THREADS={1 if str(study_type).upper().startswith('EMT') else int(chosen_cores)}\n"
+        f"export OPENBLAS_NUM_THREADS={1 if str(study_type).upper().startswith('EMT') else int(chosen_cores)}\n"
+        f"export MKL_NUM_THREADS={1 if str(study_type).upper().startswith('EMT') else int(chosen_cores)}\n"
         f"exec {shlex.quote(python_bin)} -u {shlex.quote(remote_script)} {quoted_args}\n"
     )
     sbatch_path = f"{run_dir}/run.sbatch"
@@ -1678,12 +1758,17 @@ def submit_slurm_array_batch(
     remote_app = env_info["remote_app"]
     remote_python = f"{remote_venv}/bin/python3"
 
+    partition = _validate_slurm_directive(partition, _SAFE_PARTITION_RE, "partition")
+    email_clean = _validate_slurm_email(notify_email)
+    clean_selected = _validate_slurm_node_list(selected_nodes, "selected_node")
+    excluded = _validate_slurm_node_list(get_excluded_nodes(host), "excluded_node")
+
     max_par = max(1, min(128, int(max_parallel)))
     cpus = max(1, min(32, int(cores_per_task)))
     ram_gb = max(1, min(128, int(ram_per_task_gb)))
     ram_mb = ram_gb * 1024
 
-    run_id = Path(reuse_run_dir).name if reuse_run_dir else f"n1_{int(time.time())}"
+    run_id = Path(reuse_run_dir).name if reuse_run_dir else f"n1_{int(time.time())}_{uuid.uuid4().hex[:6]}"
     run_dir = reuse_run_dir or f"{remote_base}/runs/{run_id}"
     logs_dir = f"{run_dir}/logs"
 
@@ -1720,16 +1805,26 @@ def submit_slurm_array_batch(
             "import glob, json, os, time\n"
             f"rdir = {run_dir!r}\n"
             "qf = os.path.join(rdir, 'queue.json')\n"
+            "q = json.load(open(os.path.join(rdir, 'queue_new.json'), encoding='utf-8'))\n"
+            "valid_eids = {it['element_id'] for it in q.get('items', [])}\n"
+            "same_study = False\n"
             "prev_elapsed = 0.0\n"
             "if os.path.exists(qf):\n"
             "    try:\n"
             "        old_q = json.load(open(qf, encoding='utf-8'))\n"
-            "        old_start = float(old_q.get('t_start', 0.0))\n"
-            "        old_prev = float(old_q.get('prev_elapsed', 0.0))\n"
-            "        pfiles = glob.glob(os.path.join(rdir, 'partial', '*.json'))\n"
-            "        last_t = max((os.path.getmtime(p) for p in pfiles), default=old_start)\n"
-            "        prev_elapsed = old_prev + max(0.0, last_t - old_start)\n"
-            "    except Exception: prev_elapsed = 0.0\n"
+            "        same_study = (\n"
+            "            old_q.get('grid_name') == q.get('grid_name') and\n"
+            "            old_q.get('study') == q.get('study')\n"
+            "        )\n"
+            "        if same_study:\n"
+            "            old_start = float(old_q.get('t_start', 0.0))\n"
+            "            old_prev = float(old_q.get('prev_elapsed', 0.0))\n"
+            "            pfiles = glob.glob(os.path.join(rdir, 'partial', '*.json'))\n"
+            "            last_t = max((os.path.getmtime(p) for p in pfiles), default=old_start)\n"
+            "            prev_elapsed = old_prev + max(0.0, last_t - old_start)\n"
+            "    except Exception:\n"
+            "        same_study = False\n"
+            "        prev_elapsed = 0.0\n"
             "for rf in glob.glob(os.path.join(rdir, 'running', '*.json')):\n"
             "    try: os.unlink(rf)\n"
             "    except Exception: pass\n"
@@ -1737,8 +1832,9 @@ def submit_slurm_array_batch(
             "for pf in glob.glob(os.path.join(rdir, 'partial', '*.json')):\n"
             "    try:\n"
             "        d = json.load(open(pf, encoding='utf-8'))\n"
-            "        if d.get('element_id') and d.get('status') != 'ERROR':\n"
-            "            done.add(d['element_id'])\n"
+            "        eid = d.get('element_id')\n"
+            "        if same_study and eid in valid_eids and d.get('status') != 'ERROR':\n"
+            "            done.add(eid)\n"
             "        else:\n"
             "            os.unlink(pf)\n"
             "    except Exception:\n"
@@ -1752,7 +1848,6 @@ def submit_slurm_array_batch(
             "for eid in done:\n"
             "    try: os.mkdir(os.path.join(cdir, eid))\n"
             "    except FileExistsError: pass\n"
-            "q = json.load(open(os.path.join(rdir, 'queue_new.json'), encoding='utf-8'))\n"
             "rem = sum(1 for it in q['items'] if it['element_id'] not in done)\n"
             "q['remaining'] = rem\n"
             "q['prev_elapsed'] = round(prev_elapsed, 2)\n"
@@ -1821,14 +1916,34 @@ def submit_slurm_array_batch(
             }
 
         # 2. Write and submit native Slurm Job Array script
+        # Note: Slurm treats --nodelist=a,b alongside --nodes=1 as requiring ALL
+        # listed hosts simultaneously, not a pool. Use --nodelist only for a single
+        # selected node; for >1 selected nodes, exclude all unselected partition nodes.
         extra_sbatch = []
-        if selected_nodes:
-            extra_sbatch.append(f"#SBATCH --nodelist={','.join(selected_nodes)}")
-        excluded = get_excluded_nodes(host)
-        if excluded:
-            extra_sbatch.append(f"#SBATCH --exclude={','.join(excluded)}")
-        email_clean = (notify_email or "").strip()
-        if email_clean and "@" in email_clean:
+        effective_excluded = list(excluded)
+        if len(clean_selected) == 1:
+            extra_sbatch.append(f"#SBATCH --nodelist={clean_selected[0]}")
+        elif len(clean_selected) > 1:
+            try:
+                part_info = inspect_cluster(
+                    host=host,
+                    port=port,
+                    username=username,
+                    partition=partition,
+                    requested_cores=cpus,
+                    requested_ram_gb=ram_gb,
+                )
+                sel_set = set(clean_selected)
+                unselected = _validate_slurm_node_list(
+                    [n["name"] for n in part_info.get("nodes", []) if n.get("name") and n["name"] not in sel_set],
+                    "excluded_node",
+                )
+                effective_excluded = sorted(set(effective_excluded) | set(unselected))
+            except Exception:
+                pass
+        if effective_excluded:
+            extra_sbatch.append(f"#SBATCH --exclude={','.join(effective_excluded)}")
+        if email_clean:
             extra_sbatch.append("#SBATCH --mail-type=END,FAIL")
             extra_sbatch.append(f"#SBATCH --mail-user={email_clean}")
 
@@ -1849,9 +1964,11 @@ def submit_slurm_array_batch(
             "",
             "set -e",
             "export PYTHONUNBUFFERED=1",
-            f"export OMP_NUM_THREADS={cpus}",
-            f"export OPENBLAS_NUM_THREADS={cpus}",
-            f"export MKL_NUM_THREADS={cpus}",
+            # For EMT/EMT_FAST, emt_floquet_operator scales across SLURM_CPUS_PER_TASK
+            # with ThreadPoolExecutor; keep BLAS/OMP at 1 to prevent N*N oversubscription.
+            f"export OMP_NUM_THREADS={1 if str(study_type).upper().startswith('EMT') else cpus}",
+            f"export OPENBLAS_NUM_THREADS={1 if str(study_type).upper().startswith('EMT') else cpus}",
+            f"export MKL_NUM_THREADS={1 if str(study_type).upper().startswith('EMT') else cpus}",
             f"export TENSYGRID_PROJECT_ROOT={shlex.quote(remote_app)}",
             f"export PYTHONPATH={shlex.quote(remote_app + '/src:' + remote_app + '/src/TensyGridEngine')}",
             f"cd {shlex.quote(remote_app + '/src/TensyGridEngine')}",
