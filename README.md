@@ -40,7 +40,12 @@ A positive real part indicates a growing mode. A negative real part indicates a 
 
 ## Explore the Stability Monitor
 
-The browser-based research interface lets you launch stability studies and inspect the eigenvalue spectrum, damping, critical modes and bus voltages. From the same environment, start it locally and open [localhost:8550](http://localhost:8550). If that port is occupied, choose another port as explained in the [installation guide](INSTALLATION.md#6-if-the-port-is-already-in-use). Use the URL printed in the terminal for the running server.
+The browser-based research interface lets you launch stability studies and inspect the eigenvalue spectrum, damping, critical modes and bus voltages. It supports:
+
+- **Multiple study modes:** phasor **RMS**, **EMT Floquet**, and accelerated **EMT_FAST (BIRAM)** small-signal analysis, as well as **N-1 contingency scans**.
+- **Local or cluster execution:** run studies locally or submit single-grid jobs and parallel N-1 Slurm job arrays to a remote **Slurm / COMPSs** cluster over SSH, with live node monitoring, log streaming, a run queue and persistent cluster run recovery.
+
+From the same environment, start it locally and open [localhost:8550](http://localhost:8550) (on Linux/macOS you can also run `bash src/TensyGridEngine/gui/start.sh`). If that port is occupied, choose another port as explained in the [installation guide](INSTALLATION.md#6-if-the-port-is-already-in-use). Use the URL printed in the terminal for the running server.
 
 ```bash
 PYTHONPATH=src python -m uvicorn TensyGridEngine.gui.dashboard:app --host 127.0.0.1 --port 8550
@@ -48,7 +53,7 @@ PYTHONPATH=src python -m uvicorn TensyGridEngine.gui.dashboard:app --host 127.0.
 
 ![TenSyGrid Stability Monitor showing the stability assessment and eigenvalue spectrum of a nine-bus grid](deliverable/pictures/UC-02.status_dashboard.png)
 
-The Stability Monitor is a research prototype. You can use it to run studies on the bundled example grids and explore their stability results.
+The Stability Monitor is a research prototype. You can use it to run studies on the bundled example grids (such as IEEE 9-bus and IEEE 118-bus cases) and explore their stability results.
 
 ## Repository layout
 
